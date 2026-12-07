@@ -1,6 +1,6 @@
 # Validation record — 2.2.1
 
-Validation date: **7 December 2026**. Environment: Linux x86_64, Node.js **24.23.0**, Git **2.43.0**.
+Validation date: **8 December 2026**. Environment: Linux x86_64, Node.js **24.23.0**, Git **2.43.0**.
 
 ## Results
 
@@ -15,6 +15,9 @@ Validation date: **7 December 2026**. Environment: Linux x86_64, Node.js **24.23
 | Release artifact build and installer validation | **PASS** | `python3 scripts/build-release.py` and `node scripts/validate-release.mjs`; 15 installer checks passed |
 | Live OMP extension/provider smoke | **NOT RUN** | Local tests and mock host checks do not prove a live host or provider session |
 | Bun and non-Linux behavior | **NOT RUN** | Bun and non-Linux qualification remain outside this run |
+
+
+The checked-in `docs/validation/local-tests.tap` is historical package validation and is not current 2.2.1 evidence. The current behavioral result is the 148-test `npm test` run above.
 
 ## Important checks exercised
 

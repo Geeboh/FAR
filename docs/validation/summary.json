@@ -16,6 +16,14 @@
     "pass": 15,
     "fail": 0
   },
+
+  "historicalArtifacts": {
+    "localTestsTap": {
+      "path": "docs/validation/local-tests.tap",
+      "scope": "historical package validation",
+      "current": false
+    }
+  },
   "advertisedCapabilities": {
     "tools": 8,
     "agents": 7,
