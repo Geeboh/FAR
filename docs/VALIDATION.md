@@ -15,7 +15,7 @@ Validation date: **25 November 2026**. Environment: Linux x86_64, Node.js **24.2
 | Optional capability discovery | **PASS** | Mock-host tests cover Tree-sitter/CodeGraph candidates, unknown registries, malformed entries and Ponytail alias/hidden-skill routing |
 | CodeGraph smoke | **PASS** | Bounded `validatedEvidence` exploration returned the current source location and callers; index freshness remains unproven |
 | Tree-sitter execution | **NOT RUN** | No executable parser provider ran successfully; FAR falls back to current-source reading and LSP |
-| Release artifact build and installer validation | **PENDING** | Run the builder and `scripts/validate-release.mjs` from the final committed release candidate before publication |
+| Release artifact build and installer validation | **PASS** | Generated `2.2.0` ZIP and installer; `scripts/validate-release.mjs` passed 15 checks and verified 66 manifest files |
 | Live OMP extension/provider smoke | **PARTIAL / INHERITED** | Local tests and mock host checks do not prove a live host or provider session |
 | Bun and non-Linux behavior | **NOT RUN** | Bun and non-Linux qualification remain outside this run |
 
