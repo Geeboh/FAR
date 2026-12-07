@@ -18,7 +18,7 @@ Stable M7/M8 increment.
 - Explicit unavailable NOESIS boundary with no upload or service dependency.
 - Fixture measurement and decision record. No SQLite, cache, dashboard or concurrency change.
 
-Core overhaul release candidate.
+## 2.0.0-rc.2 — 2026-11-25
 
 - Latest authoritative review and check evidence, plan action coverage, successful dependency semantics and frozen-stage admission.
 - `never`, `shelve`, `ask` and `always` policy core with exact proposals, trusted one-use grants and transactional reservations.

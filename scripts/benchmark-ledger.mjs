@@ -54,7 +54,8 @@ function percentile(values, p) {
   return sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)];
 }
 function stats(values) {
-  return { samples: values, median: median(values), p95: percentile(values, 0.95), min: Math.min(...values), max: Math.max(...values) };
+  const valid = values.filter(value => Number.isFinite(value));
+  return { samples: values, validSamples: valid.length, failures: values.length - valid.length, median: valid.length ? median(valid) : null, p95: valid.length ? percentile(valid, 0.95) : null, min: valid.length ? Math.min(...valid) : null, max: valid.length ? Math.max(...valid) : null };
 }
 async function runGit(cwd, args) { await exec('git', ['-C', cwd, ...args], { maxBuffer: 1024 * 1024 }); }
 async function createFixture() {
@@ -150,6 +151,10 @@ async function timed(label, fn) {
   const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
   return { label, durationMs, value };
 }
+async function timedSafe(label, fn) {
+  try { return await timed(label, fn); }
+  catch (error) { return { label, durationMs: null, value: null, error: error.message }; }
+}
 async function measureSample(sourceRoot, records, concurrency, modules) {
   const setupStart = process.hrtime.bigint();
   const fixture = await setupFixture(sourceRoot, records, modules);
@@ -160,7 +165,8 @@ async function measureSample(sourceRoot, records, concurrency, modules) {
     const parse = await timed('json.parse', async () => JSON.parse(raw));
     const stringify = await timed('json.stringify', async () => JSON.stringify(parse));
     const clone = await timed('structuredClone', async () => structuredClone(parse));
-    const operations = {};
+    const operationResults = {};
+    let replayBefore, replayAfter, replayBeforeBytes, replayAfterBytes, telemetryBefore, telemetryAfter, telemetryBeforeBytes, telemetryAfterBytes;
     for (const [label, fn] of [
       ['readState', () => modules.readState(fixture.root)],
       ['addFinding', () => fixture.engine.addFinding({ title: `Measured unique finding ${randomUUID()}`, paths: ['src/worker.js'], evidence: 'measured', impact: 'measured', remediation: 'measured' })],
@@ -169,28 +175,49 @@ async function measureSample(sourceRoot, records, concurrency, modules) {
       ['gates', () => fixture.engine.gates()],
       ['verifiedFinding', () => fixture.engine.updateFinding({ id: fixture.linkedFindingId, status: 'verified', implementer: 'benchmark-coordinator', reason: 'Measured current evidence.', evidenceIds: [fixture.linkedEvidenceId] })],
       ['report', () => fixture.engine.report()],
-    ]) operations[label] = await timed(label, fn);
+    ]) {
+      if (label === 'settleReplay') { replayBefore = await modules.readState(fixture.root); replayBeforeBytes = await fs.readFile(statePath); }
+      if (label === 'recordModelUsageDuplicate') { telemetryBefore = await modules.readState(fixture.root); telemetryBeforeBytes = await fs.readFile(statePath); }
+      const measured = await timedSafe(label, fn);
+      operationResults[label] = measured;
+      if (label === 'settleReplay') { replayAfter = await modules.readState(fixture.root); replayAfterBytes = await fs.readFile(statePath); }
+      if (label === 'recordModelUsageDuplicate') { telemetryAfter = await modules.readState(fixture.root); telemetryAfterBytes = await fs.readFile(statePath); }
+    }
     if (concurrency > 1) {
       const beforeConcurrent = await modules.readState(fixture.root);
-      operations.concurrentUnique = await runConcurrent(sourceRoot, fixture.root, concurrency);
+      operationResults.concurrentUnique = await runConcurrent(sourceRoot, fixture.root, concurrency);
       const afterConcurrent = await modules.readState(fixture.root);
       const concurrentFindings = afterConcurrent.findings.filter(finding => finding.title.startsWith('Concurrent finding ')).length - beforeConcurrent.findings.filter(finding => finding.title.startsWith('Concurrent finding ')).length;
-      if (concurrentFindings !== concurrency) operations.concurrentUnique.error = `expected ${concurrency} concurrent findings, observed ${concurrentFindings}`;
+      if (concurrentFindings !== concurrency) operationResults.concurrentUnique.error = `expected ${concurrency} concurrent findings, observed ${concurrentFindings}`;
     }
     const after = await modules.readState(fixture.root);
     const report = await fs.readFile(path.join(fixture.root, '.far/reports/VERIFICATION.md'), 'utf8');
     const errors = [];
-    if (operations.concurrentUnique?.error) errors.push(`concurrent benchmark: ${operations.concurrentUnique.error}`);
-    if (operations.settleReplay.value?.status !== 'done') errors.push('settlement replay returned wrong task');
-    if (operations.recordModelUsageDuplicate.value?.recorded !== 0) errors.push('duplicate telemetry recorded new observation');
+    for (const [label, operation] of Object.entries(operationResults)) if (operation.error) errors.push(`${label}: ${operation.error}`);
+    if (operationResults.settleReplay?.value?.status !== 'done') errors.push('settlement replay returned wrong task');
+    if (replayBefore?.revision !== replayAfter?.revision || replayBefore?.updatedAt !== replayAfter?.updatedAt || !replayBeforeBytes?.equals(replayAfterBytes)) errors.push('settlement replay changed durable state');
+    if (operationResults.recordModelUsageDuplicate?.value?.recorded !== 0) errors.push('duplicate telemetry recorded new observation');
+    if (telemetryBefore?.revision !== telemetryAfter?.revision || telemetryBefore?.updatedAt !== telemetryAfter?.updatedAt || !telemetryBeforeBytes?.equals(telemetryAfterBytes)) errors.push('duplicate telemetry changed durable state');
+    const gate = operationResults.gates?.value;
+    if (!gate || !Array.isArray(gate.criteria) || !['READY', 'NOT_READY', 'CONDITIONALLY_READY'].includes(gate.readiness) || gate.criteria.find(item => item.id === 'mandatory-checks')?.status !== 'PASS') errors.push('gate result was incomplete or mandatory checks did not pass');
+    const budget = after.budget;
+    for (const key of ['calls', 'inputTokens', 'outputTokens', 'costMicro']) if (budget.limits[key] !== null && budget.settled[key] + budget.reserved[key] > budget.limits[key]) errors.push(`budget exceeded for ${key}`);
+    for (const key of ['concurrent', 'nativeConcurrent']) if (budget[key] && budget[key].used > budget[key].limit) errors.push(`concurrency exceeded for ${key}`);
     if (after.findings.length < fixture.state.findings.length + 1) errors.push('unique finding was lost');
     if (!report.includes('VERIFICATION.md') && !report.includes('Executed verification')) errors.push('report missing');
+    if (!report.includes('|PASS|verified')) errors.push('report did not label passing evidence verified');
+    let logBytes = 0;
+    for (const run of after.runs) {
+      try { logBytes += (await fs.stat(path.join(fixture.root, run.log))).size; }
+      catch (error) { errors.push(`log stat failed for ${run.id}: ${error.message}`); }
+    }
+    const operations = Object.fromEntries(Object.entries(operationResults).map(([key, value]) => [key, value.durationMs ?? null]));
     return {
       setupMs,
-      operations: Object.fromEntries(Object.entries(operations).map(([key, value]) => [key, value.durationMs ?? value])),
+      operations,
       diagnostics: { parseMs: parse.durationMs, stringifyMs: stringify.durationMs, cloneMs: clone.durationMs },
       records, concurrency, ledgerBytes: Buffer.byteLength(await fs.readFile(statePath)), logCount: after.runs.length,
-      logBytes: fixture.logsBytes, expectedHashBytes: after.runs.length * 4096, findings: after.findings.length, tasksDone: after.tasks.filter(task => task.status === 'done').length,
+      logBytes, expectedHashBytes: after.runs.length * 4096, findings: after.findings.length, tasksDone: after.tasks.filter(task => task.status === 'done').length,
       revision: after.revision, errors,
     };
   } finally { await fs.rm(fixture.root, { recursive: true, force: true }); }

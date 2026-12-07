@@ -44,17 +44,18 @@ export async function modelsStatus(ctx, engine, tools = []) {
 export async function hostDoctor(pi, ctx, engine) {
   const registry = readToolRegistry(pi);
   const tools = registry.tools;
+  const visibleTools = tools.filter(tool => tool && typeof tool === 'object' && typeof tool.name === 'string');
   const commands = typeof pi.getCommands === 'function' ? pi.getCommands() : [];
   return { ...await engine.doctor(), host: {
     runtime: ctx.mode ?? 'unknown', agentIdentity: ctx.agent?.kind ?? 'unavailable',
-    registeredFarTools: tools.filter(t => t.name === 'far' || t.name?.startsWith('far_')).map(t => t.name),
-    nativeTaskRegistered: tools.some(t => t.name === 'task'), nativeGoalRegistered: tools.some(t => t.name === 'goal'),
+    registeredFarTools: visibleTools.filter(t => t.name === 'far' || t.name.startsWith('far_')).map(t => t.name),
+    nativeTaskRegistered: visibleTools.some(t => t.name === 'task'), nativeGoalRegistered: visibleTools.some(t => t.name === 'goal'),
     goalModeControl: typeof ctx.sessionModes?.set === 'function', modelRegistry: typeof ctx.models?.resolve === 'function',
     farCommand: commands.some(c => c.name === 'far'),
     skillCommandObserved: commands.some(c => c.name?.includes('freeze-audit-remediate')),
     analysisTools: analysisCapabilities(registry),
     ponytailSkills: ponytailCapabilities(ctx),
-    instruction: 'The skill is advertised through conventional skills discovery. Inspect native task schema for batch/isolation support; missing registry visibility is UNKNOWN, not proof of absence. Optional structural tools and Ponytail skills are candidates only; this diagnostic does not execute them or perform a paid model call.' }, models: await modelsStatus(ctx, engine, tools) };
+    instruction: 'The skill is advertised through conventional skills discovery. Inspect native task schema for batch/isolation support; missing registry visibility is UNKNOWN, not proof of absence. Optional structural tools and Ponytail skills are candidates only; this diagnostic does not execute them or perform a paid model call.' }, models: await modelsStatus(ctx, engine, visibleTools) };
 }
 export default function freezeAuditRemediate(pi) {
   requireThat(pi && typeof pi.registerTool === 'function' && typeof pi.registerCommand === 'function' && typeof pi.on === 'function' && pi.zod, 'FAR requires OMP extension registration and injected pi.zod. See docs/COMPATIBILITY.md.');

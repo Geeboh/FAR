@@ -45,6 +45,17 @@ test('capability discovery distinguishes unknown from observed absence', () => {
   assert.equal(ponytailCapabilities({}).skills[0].status, 'unknown');
   assert.equal(ponytailCapabilities({ skills: [] }).skills[0].status, 'not-observed');
   assert.equal(analysisCapabilities({ tools: [null, { name: 'codegraph_explore' }], activeTools: [], registry: 'observed', activeRegistry: 'observed' }).codeGraph.status, 'registered');
+  const maintenance = analysisCapabilities({ tools: [{ name: 'generic', mcpServerName: 'codegraph', mcpToolName: 'sync' }], activeTools: [], registry: 'observed', activeRegistry: 'observed' });
+  assert.deepEqual(maintenance.codeGraph.tools, []);
+  assert.deepEqual(maintenance.maintenanceTools.map(tool => tool.name), ['generic']);
+});
+
+test('host doctor tolerates malformed optional tool entries', async t => {
+  const { dir, engine } = await fixture(t);
+  const h = mockHost(dir);
+  h.pi.getAllTools = () => [null, { name: 'codegraph_explore' }];
+  const doctor = await hostDoctor(h.pi, h.ctx, engine);
+  assert.equal(doctor.host.analysisTools.codeGraph.status, 'registered');
 });
 test('manifest adapter registers eight discoverable tools and /far', async t => { const { dir } = await fixture(t); const h = mockHost(dir); plugin(h.pi); assert.equal(h.tools.size, 8); assert(h.commands.has('far')); assert.equal(h.tools.get('far').loadMode, 'essential'); for (const d of h.tools.values()) { assert(d.description.length > 80); assert(d.parameters); assert.equal(d.hidden, false); } });
 test('session notice advertises command, skill and entry tool', async t => { const { dir } = await fixture(t); const h = mockHost(dir); plugin(h.pi); await h.emit('session_start'); assert.match(h.notifications[0].m, /freeze-audit-remediate/); });
