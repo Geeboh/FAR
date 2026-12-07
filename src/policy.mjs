@@ -9,6 +9,11 @@ const integer = (value, label, min = 0, max = Number.MAX_SAFE_INTEGER) => {
 };
 
 function copy(value) { return structuredClone(value); }
+const USAGE_KEYS = ['calls', 'inputTokens', 'outputTokens', 'costMicro'];
+function usage(input, label) {
+  return Object.fromEntries(USAGE_KEYS.map(key => [key, key === 'costMicro' && input[key] == null ? null : integer(input[key] ?? 0, `${label}.${key}`)]));
+}
+
 
 export const DEFAULT_POLICY = Object.freeze({
   schemaVersion: 2,
@@ -54,6 +59,8 @@ export function normalizePolicy(input = {}, base = DEFAULT_POLICY) {
   integer(candidate.escalation.maxApprovedUpgradesPerTask, 'maxApprovedUpgradesPerTask', 0);
   integer(candidate.escalation.maxReconsiderationsPerTask, 'maxReconsiderationsPerTask', 0);
   integer(candidate.escalation.approvalTtlSeconds, 'approvalTtlSeconds', 1);
+  for (const [key, value] of Object.entries(candidate.budgets.run)) if (key.startsWith('max')) requireThat(value === null || Number.isSafeInteger(value) && value >= 0, `budgets.run.${key} must be a nonnegative integer or null`);
+  integer(candidate.budgets.escalation.maxConcurrentWorkers, 'maxConcurrentWorkers', 1, 32);
   return candidate;
 }
 
@@ -62,6 +69,7 @@ export function envelope(input) {
     provider: text(input.provider, 'provider', 300), model: text(input.model, 'model', 300), effort: text(input.effort, 'effort', 100),
     maxCalls: integer(input.maxCalls ?? 1, 'maxCalls', 1), maxInputTokens: integer(input.maxInputTokens ?? 0, 'maxInputTokens'),
     maxOutputTokens: integer(input.maxOutputTokens ?? 0, 'maxOutputTokens'), maxWorkers: integer(input.maxWorkers ?? 1, 'maxWorkers', 1, 32),
+    maxCostMicro: input.maxCostMicro == null ? null : integer(input.maxCostMicro, 'maxCostMicro'),
   };
   return Object.freeze(out);
 }
@@ -69,7 +77,8 @@ export function envelope(input) {
 export function envelopeWithin(candidate, approved) {
   return candidate.provider === approved.provider && candidate.model === approved.model && candidate.effort === approved.effort &&
     candidate.maxCalls <= approved.maxCalls && candidate.maxInputTokens <= approved.maxInputTokens &&
-    candidate.maxOutputTokens <= approved.maxOutputTokens && candidate.maxWorkers <= approved.maxWorkers;
+    candidate.maxOutputTokens <= approved.maxOutputTokens && candidate.maxWorkers <= approved.maxWorkers &&
+    (approved.maxCostMicro === null || candidate.maxCostMicro !== null && candidate.maxCostMicro <= approved.maxCostMicro);
 }
 
 export function proposal(input) {
@@ -82,6 +91,8 @@ export function proposal(input) {
   };
   return { ...body, digest: hash(body), state: 'PROPOSED', decisionHistory: [] };
 }
+const APPROVABLE_REQUEST_STATES = new Set(['PROPOSED', 'SHELVED', 'PENDING_APPROVAL']);
+
 
 export function decideEscalation({ policy, proposal: request, host = {}, grant = null, budget = null, trustedApprovalChannel = false }) {
   const p = normalizePolicy(policy);
@@ -106,6 +117,7 @@ export function decideEscalation({ policy, proposal: request, host = {}, grant =
 }
 
 export function approve(proposalRecord, { source, digest, maxUses = 1, expiresAt = null, limits = {} } = {}) {
+  requireThat(APPROVABLE_REQUEST_STATES.has(proposalRecord.state), 'Escalation proposal is not awaiting approval', 'APPROVAL_UNAVAILABLE');
   requireThat(source === 'trusted-user', 'Only a trusted user control event can approve an escalation', 'UNTRUSTED_APPROVAL');
   requireThat(digest === proposalRecord.digest, 'Approval must bind the exact immutable proposal digest', 'APPROVAL_MISMATCH');
   integer(maxUses, 'maxUses', 1, 1);
@@ -121,10 +133,41 @@ export function consumeGrant(grant, digest) {
 export function emptyBudget(policy) {
   const p = normalizePolicy(policy);
   const limits = p.budgets.run;
-  return { limits: { calls: limits.maxModelCalls, inputTokens: limits.maxInputTokens, outputTokens: limits.maxOutputTokens, costMicro: limits.maxCostMicro }, settled: { calls: 0, inputTokens: 0, outputTokens: 0, costMicro: 0 }, reserved: { calls: 0, inputTokens: 0, outputTokens: 0, costMicro: 0 }, concurrent: { limit: p.budgets.escalation.maxConcurrentWorkers, used: 0 }, reservations: [] };
+  return { limits: { calls: limits.maxModelCalls, inputTokens: limits.maxInputTokens, outputTokens: limits.maxOutputTokens, costMicro: limits.maxCostMicro }, settled: { calls: 0, inputTokens: 0, outputTokens: 0, costMicro: 0 }, reserved: { calls: 0, inputTokens: 0, outputTokens: 0, costMicro: 0 }, concurrent: { limit: p.budgets.escalation.maxConcurrentWorkers, used: 0 }, nativeConcurrent: { limit: p.execution.maxWorkers, used: 0 }, reservations: [] };
 }
 
-function resourceTotal(budget, key) { return (budget.settled[key] ?? 0) + (budget.reserved[key] ?? 0); }
+export function updateBudgetLimits(budget, policy) {
+  const p = normalizePolicy(policy), next = copy(budget ?? emptyBudget(p));
+  const limits = p.budgets.run;
+  next.limits = { calls: limits.maxModelCalls, inputTokens: limits.maxInputTokens, outputTokens: limits.maxOutputTokens, costMicro: limits.maxCostMicro };
+  for (const key of USAGE_KEYS) {
+    const limit = next.limits[key];
+    requireThat(limit === null || key === 'costMicro' || resourceTotal(next, key) <= limit, `Configured budget is below settled or reserved ${key}`, 'BUDGET_EXHAUSTED');
+  }
+  if (next.limits.costMicro !== null) {
+    for (const item of next.reservations) {
+      requireThat(item.usage.costMicro !== null || item.actual?.costMicro != null, 'Configured cost budget needs known reservation estimates', 'BUDGET_EXHAUSTED');
+    }
+    requireThat(resourceTotal(next, 'costMicro') <= next.limits.costMicro, 'Configured budget is below settled or reserved costMicro', 'BUDGET_EXHAUSTED');
+  }
+  next.concurrent.limit = p.budgets.escalation.maxConcurrentWorkers;
+  requireThat(next.concurrent.used <= next.concurrent.limit, 'Configured escalation concurrency is below active usage', 'BUDGET_EXHAUSTED');
+  next.nativeConcurrent ??= { limit: p.execution.maxWorkers, used: 0 };
+  next.nativeConcurrent.limit = p.execution.maxWorkers;
+  requireThat(next.nativeConcurrent.used <= next.nativeConcurrent.limit, 'Configured native concurrency is below active usage', 'BUDGET_EXHAUSTED');
+  return next;
+}
+
+
+function resourceTotal(budget, key) {
+  let total = (budget.settled[key] ?? 0) + (budget.reserved[key] ?? 0);
+  if (key === 'costMicro') {
+    for (const item of budget.reservations) {
+      if (item.state === 'RECONCILING' && item.actual?.costMicro != null) total += item.actual.costMicro - (item.usage.costMicro ?? 0);
+    }
+  }
+  return total;
+}
 function resourceLimit(budget, key) { return budget.limits[key]; }
 
 export function reserve(budget, request, reservationKey) {
@@ -133,28 +176,57 @@ export function reserve(budget, request, reservationKey) {
     requireThat(existing.requestDigest === request.digest, 'Reservation key was reused for a different request', 'IDEMPOTENCY_MISMATCH');
     return { budget: copy(budget), reservation: existing, replayed: true };
   }
-  const usage = { calls: request.maxCalls, inputTokens: request.maxInputTokens, outputTokens: request.maxOutputTokens, costMicro: request.maxCostMicro ?? 0 };
-  for (const key of ['calls', 'inputTokens', 'outputTokens']) requireThat(resourceLimit(budget, key) === null || resourceTotal(budget, key) + usage[key] <= resourceLimit(budget, key), `Budget exhausted for ${key}`, 'BUDGET_EXHAUSTED');
-  requireThat(budget.concurrent.used < budget.concurrent.limit, 'Escalation worker slot exhausted', 'SLOT_EXHAUSTED');
+  const usageBound = usage({ calls: request.maxCalls, inputTokens: request.maxInputTokens, outputTokens: request.maxOutputTokens, costMicro: request.maxCostMicro }, 'reservation');
+  for (const key of USAGE_KEYS) {
+    const limit = resourceLimit(budget, key);
+    if (limit === null) continue;
+    requireThat(usageBound[key] !== null, `reservation.${key} is required for a finite budget`, 'BUDGET_EXHAUSTED');
+    if (key === 'costMicro') {
+      requireThat(budget.reservations.every(item => item.state !== 'RECONCILING' || item.actual?.costMicro != null), 'Budget needs known reconciliation cost', 'BUDGET_EXHAUSTED');
+    }
+    requireThat(resourceTotal(budget, key) + usageBound[key] <= limit, `Budget exhausted for ${key}`, 'BUDGET_EXHAUSTED');
+  }
+  const concurrencyKey = request.kind === 'native-task' ? 'nativeConcurrent' : 'concurrent';
+  const concurrency = budget[concurrencyKey];
+  requireThat(concurrency && concurrency.used < concurrency.limit, `${concurrencyKey} worker slot exhausted`, 'SLOT_EXHAUSTED');
   const next = copy(budget);
-  for (const key of ['calls', 'inputTokens', 'outputTokens', 'costMicro']) next.reserved[key] += usage[key];
-  next.concurrent.used += 1;
-  const reservation = { key: reservationKey, requestDigest: request.digest, usage, state: 'RESERVED', createdAt: now() };
+  for (const key of USAGE_KEYS) next.reserved[key] += usageBound[key] ?? 0;
+  next[concurrencyKey].used += 1;
+  const reservation = { key: reservationKey, requestDigest: request.digest, usage: usageBound, concurrencyKey, state: 'RESERVED', createdAt: now() };
   next.reservations.push(reservation);
   return { budget: next, reservation, replayed: false };
 }
 
 export function settleReservation(budget, reservationKey, actual = {}, state = 'SETTLED') {
+  requireThat(['SETTLED', 'RECONCILING'].includes(state), 'Invalid reservation settlement state');
   const current = budget.reservations.find(r => r.key === reservationKey);
   requireThat(current, 'Unknown resource reservation', 'RESERVATION_UNKNOWN');
-  if (current.state === 'SETTLED' || current.state === 'RECONCILING') return { budget: copy(budget), reservation: current, replayed: true };
-  const next = copy(budget), usage = { ...current.usage, ...actual };
-  for (const key of ['calls', 'inputTokens', 'outputTokens', 'costMicro']) {
-    next.reserved[key] -= current.usage[key];
-    next.settled[key] += usage[key];
+  if (current.state === 'SETTLED') {
+    if (Object.keys(actual).length) {
+      const replayUsage = usage({ ...current.actual, ...actual }, 'actual');
+      requireThat(hash(replayUsage) === hash(current.actual), 'Reservation settlement was replayed with different usage', 'IDEMPOTENCY_MISMATCH');
+    }
+    return { budget: copy(budget), reservation: current, replayed: true };
   }
-  next.concurrent.used = Math.max(0, next.concurrent.used - 1);
-  const reservation = { ...current, actual: usage, state, settledAt: now() };
+  const usageActual = usage({ ...current.usage, ...(current.actual ?? {}), ...actual }, 'actual');
+  const next = copy(budget);
+  if (state === 'RECONCILING') {
+    if (current.state === 'RECONCILING' && Object.keys(actual).length) {
+      requireThat(hash(usageActual) === hash(current.actual), 'Reconciliation was replayed with different usage', 'IDEMPOTENCY_MISMATCH');
+    }
+    const reservation = { ...current, actual: usageActual, state, reconciledAt: now() };
+    next.reservations = next.reservations.map(item => item.key === reservationKey ? reservation : item);
+    return { budget: next, reservation, replayed: false };
+  }
+  for (const key of USAGE_KEYS) {
+    next.reserved[key] -= current.usage[key] ?? 0;
+    next.settled[key] += usageActual[key] ?? 0;
+  }
+  const concurrency = next[current.concurrencyKey ?? 'concurrent'];
+  requireThat(concurrency, 'Reservation concurrency state is missing', 'STATE_INVALID');
+  concurrency.used -= 1;
+  requireThat(concurrency.used >= 0, 'Reservation concurrency underflow', 'STATE_INVALID');
+  const reservation = { ...current, actual: usageActual, state, settledAt: now() };
   next.reservations = next.reservations.map(item => item.key === reservationKey ? reservation : item);
   return { budget: next, reservation, replayed: false };
 }

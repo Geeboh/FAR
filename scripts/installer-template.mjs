@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-/** Offline package extraction plus verified Bun prerequisite installation. */
+/** Offline package extraction with a verified local Bun prerequisite. */
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -30,24 +29,15 @@ function atLeast(value, minimum) {
 async function bunVersion(binary = 'bun') {
   try { return (await exec(binary, ['--version'], { maxBuffer: 1024 * 1024 })).stdout.trim(); } catch { return null; }
 }
-async function ensureBun() {
+async function requireBun() {
   const current = await bunVersion();
-  if (current && atLeast(current, BUN_MIN_VERSION)) return { version: current, installed: false };
-  const script = 'curl -fsSL https://bun.com/install | bash -s -- bun-v' + BUN_MIN_VERSION;
-  if (process.platform === 'win32') {
-    await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'irm https://bun.com/install.ps1 | iex'], { maxBuffer: 4 * 1024 * 1024 });
-  } else {
-    await exec('bash', ['-lc', script], { maxBuffer: 4 * 1024 * 1024 });
-  }
-  const installedBinary = process.platform === 'win32' ? path.join(process.env.USERPROFILE ?? os.homedir(), '.bun', 'bin', 'bun.exe') : path.join(process.env.BUN_INSTALL ?? path.join(os.homedir(), '.bun'), 'bin', 'bun');
-  const installed = await bunVersion(installedBinary);
-  need(installed && atLeast(installed, BUN_MIN_VERSION), `Bun ${BUN_MIN_VERSION}+ is required; installation did not produce a usable Bun binary`);
-  return { version: installed, installed: true };
+  need(current && atLeast(current, BUN_MIN_VERSION), `Bun ${BUN_MIN_VERSION}+ is required; install it before running FAR`);
+  return current;
 }
 async function main() {
   const args = process.argv.slice(2);
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
-    console.log(`Usage: node ${PACKAGE_NAME}-install.mjs NEW_DESTINATION\nInstalls verified package files and Bun ${BUN_MIN_VERSION}+ when absent. Requires Node.js 22+, network access for missing Bun, and unzip on Linux/macOS.`);
+    console.log(`Usage: node ${PACKAGE_NAME}-install.mjs NEW_DESTINATION\nExtracts verified package files. Requires Node.js 22+ and Bun ${BUN_MIN_VERSION}+ already installed.`);
     return;
   }
   need(Number(process.versions.node.split('.')[0]) >= 22, 'Node.js 22 or later is required');
@@ -67,7 +57,7 @@ async function main() {
     need(total <= 32 * 1024 * 1024 && sha(e.bytes) === e.sha256, `Embedded integrity mismatch: ${e.path}`);
     need([0o644, 0o755].includes(e.mode), 'Unexpected embedded mode');
   }
-  const bun = await ensureBun();
+  const bun = await requireBun();
   await fs.mkdir(path.dirname(target), { recursive: true }); await parentsAreReal(path.dirname(target));
   let created = false;
   try {
@@ -78,6 +68,6 @@ async function main() {
       need(sha(await fs.readFile(out)) === e.sha256, `Written integrity mismatch: ${e.path}`);
     }
   } catch (e) { if (created) await fs.rm(target, { recursive: true, force: true }); throw e; }
-  console.log(`Installed ${entries.length} verified files to ${target}\nBun ${bun.version} is available${bun.installed ? ' and was installed by FAR' : ''}.\nNo OMP configuration changed. Register the whole directory explicitly:\n  omp plugin link ${JSON.stringify(target)}\nThen start a new OMP session, or run:\n  node ${JSON.stringify(path.join(target, 'bin/far.mjs'))} launch full --root /path/to/project --parallel 4\nHashes verify integrity, not publisher authenticity. Live OMP-host compatibility is documented in docs/COMPATIBILITY.md.`);
+  console.log(`Installed ${entries.length} verified files to ${target}\nBun ${bun} is available.\nNo OMP configuration changed. Register the whole directory explicitly:\n  omp plugin link ${JSON.stringify(target)}\nThen start a new OMP session, or run:\n  node ${JSON.stringify(path.join(target, 'bin/far.mjs'))} launch full --root /path/to/project --parallel 4\nHashes verify package integrity, not publisher authenticity. Live OMP-host compatibility is documented in docs/COMPATIBILITY.md.`);
 }
 main().catch(e => { console.error(`FAR installer: ${e.message}`); process.exitCode = 1; });
