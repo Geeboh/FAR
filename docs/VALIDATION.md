@@ -1,4 +1,4 @@
-# Validation record — 2.2.0
+# Validation record — 2.2.1
 
 Validation date: **7 December 2026**. Environment: Linux x86_64, Node.js **24.23.0**, Git **2.43.0**.
 
@@ -34,7 +34,7 @@ The release builder additionally uses Python 3's standard library:
 
 ```bash
 python3 scripts/build-release.py /tmp/far-release-output
-node scripts/validate-release.mjs /tmp/far-release-output/omp-freeze-audit-remediate-2.2.0-install.mjs
+node scripts/validate-release.mjs /tmp/far-release-output/omp-freeze-audit-remediate-2.2.1-install.mjs
 ```
 
 These are package-maintainer automated checks, not a mandatory end-user testing gate. Live host prerequisites remain documented in [Compatibility](COMPATIBILITY.md).

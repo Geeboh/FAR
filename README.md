@@ -1,6 +1,6 @@
 # OMP Freeze Audit Remediate
 
-**Release 2.2.0 · workflow policy v5 · parallel-first · no user testing**
+**Release 2.2.1 · workflow policy v5 · parallel-first · no user testing**
 
 An executable Oh My Pi extension for feature freeze, repository-wide audit, bug remediation, pragmatic DRY/KISS cleanup and automated release qualification. It combines a discoverable skill, seven specialist agent definitions, eight model-callable tools, a slash command, a durable local ledger, a conflict-aware scheduler and a real command/evidence runner.
 
@@ -13,22 +13,22 @@ Requires an existing OMP installation, Node.js 22+, Bun 1.4.5+ and Git. The gene
 From the directory containing the distributed single-file installer:
 
 ```bash
-node ./omp-freeze-audit-remediate-2.2.0-install.mjs \
-  "$HOME/.local/share/omp-freeze-audit-remediate-2.2.0"
-omp plugin link "$HOME/.local/share/omp-freeze-audit-remediate-2.2.0"
+node ./omp-freeze-audit-remediate-2.2.1-install.mjs \
+  "$HOME/.local/share/omp-freeze-audit-remediate-2.2.1"
+omp plugin link "$HOME/.local/share/omp-freeze-audit-remediate-2.2.1"
 ```
 
 The installer verifies embedded files, requires Bun 1.4.5+, refuses an existing destination, and does not change OMP configuration. `omp plugin link` is the explicit separate registration step. Keep the installed directory in place. Start a **new OMP session** to load it.
 The release builder uses `package.json` identity and a tracked allowlist. It writes manifests and receipts only to the output directory. Development checks do not require the source manifest to be current.
 
-Alternatively extract the ZIP outside the repository being audited and link its `omp-freeze-audit-remediate-2.2.0` directory. Do not copy only `src/index.js`: the package root contains the agents and skill needed for discovery.
+Alternatively extract the ZIP outside the repository being audited and link its `omp-freeze-audit-remediate-2.2.1` directory. Do not copy only `src/index.js`: the package root contains the agents and skill needed for discovery.
 
 ## Recommended full run
 
 From an interactive terminal:
 
 ```bash
-node "$HOME/.local/share/omp-freeze-audit-remediate-2.2.0/bin/far.mjs" \
+node "$HOME/.local/share/omp-freeze-audit-remediate-2.2.1/bin/far.mjs" \
   launch full --root /path/to/project --parallel 4 --models auto
 ```
 
@@ -42,7 +42,7 @@ After linking, start with the supplied static four-worker overlay:
 
 ```bash
 cd /path/to/project
-omp --config "$HOME/.local/share/omp-freeze-audit-remediate-2.2.0/configs/parallel-safe.yml" --no-prewalk --yolo
+omp --config "$HOME/.local/share/omp-freeze-audit-remediate-2.2.1/configs/parallel-safe.yml" --no-prewalk --yolo
 ```
 
 Then:
@@ -141,9 +141,9 @@ No automatic publishing, production deployment, destructive database operations,
 No dependency installation is needed to run the supplied tests:
 
 ```bash
-cd /path/to/omp-freeze-audit-remediate-2.2.0
+cd /path/to/omp-freeze-audit-remediate-2.2.1
 npm test
 npm run check
 ```
 
-The tests use temporary repositories and fixtures, not a paid provider. Release `2.2.0` uses state schema 2, policy schema 2 and Node.js 22+. It includes disabled-by-default local advisory learning and measured M8 decisions. Live OMP route enforcement, provider calls, Bun and non-Linux behavior remain unclaimed unless separately qualified.
+The tests use temporary repositories and fixtures, not a paid provider. Release `2.2.1` uses state schema 2, policy schema 2 and Node.js 22+. It includes disabled-by-default local advisory learning and measured M8 decisions. Live OMP route enforcement, provider calls, Bun and non-Linux behavior remain unclaimed unless separately qualified.

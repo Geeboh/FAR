@@ -5,7 +5,7 @@
 Start a fresh OMP session with the package and its explicit optional parallel overlay:
 
 ```bash
-node "$HOME/.local/share/omp-freeze-audit-remediate-2.2.0/bin/far.mjs" launch full --root /path/to/project --parallel 4 --models auto --profile release --escalation shelve
+node "$HOME/.local/share/omp-freeze-audit-remediate-2.2.1/bin/far.mjs" launch full --root /path/to/project --parallel 4 --models auto --profile release --escalation shelve
 ```
 
 This starts native OMP with `--extension`, `--config`, `--no-prewalk`, `--yolo` and `--goal`. The launcher creates no model connection of its own. The parent model follows the installed skill and calls the tools.
@@ -14,7 +14,7 @@ After linking the package, the interactive alternative is:
 
 ```bash
 cd /path/to/project
-omp --config "$HOME/.local/share/omp-freeze-audit-remediate-2.2.0/configs/parallel-safe.yml" --no-prewalk --yolo
+omp --config "$HOME/.local/share/omp-freeze-audit-remediate-2.2.1/configs/parallel-safe.yml" --no-prewalk --yolo
 ```
 
 ```text
