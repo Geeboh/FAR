@@ -104,7 +104,7 @@ export async function migrateState(value, root) {
     ...value,
     schemaVersion: 2,
     root,
-    lifecycle: value.status === 'complete' ? 'closed' : value.status,
+    lifecycle: value.status === 'complete' ? 'closed' : value.status === 'blocked' ? 'paused' : value.status,
     outcome: value.status === 'complete' ? 'COMPLETE' : null,
     pauseReason: null,
     options: { ...value.options, profile: policy.profile, policy },

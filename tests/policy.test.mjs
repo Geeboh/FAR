@@ -94,4 +94,8 @@ test('envelope cost caps and active concurrency remain bounded', () => {
   budget.concurrent.used = 2;
   budget.nativeConcurrent.used = 2;
   assert.throws(() => updateBudgetLimits(budget, normalizePolicy({ budgets: { escalation: { maxConcurrentWorkers: 1 }, run: { maxModelCalls: null, maxInputTokens: null, maxOutputTokens: null, maxCostMicro: null }, }, execution: { maxWorkers: 1 } })), /concurrency|active usage/i);
+  const unlimited = normalizePolicy({ budgets: { run: { maxCostMicro: null }, escalation: { maxConcurrentWorkers: 1 } }, execution: { maxWorkers: 1 } });
+  const reserved = reserve(emptyBudget(unlimited), { kind: 'native-task', digest: 'known-cost', maxCalls: 1, maxInputTokens: 1, maxOutputTokens: 1, maxCostMicro: null }, 'known-cost');
+  const known = settleReservation(reserved.budget, 'known-cost', { calls: 1, inputTokens: 1, outputTokens: 1, costMicro: 1 }, 'SETTLED');
+  assert.doesNotThrow(() => updateBudgetLimits(known.budget, normalizePolicy({ budgets: { run: { maxCostMicro: 1 }, escalation: { maxConcurrentWorkers: 1 } }, execution: { maxWorkers: 1 } })));
 });

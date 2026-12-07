@@ -6,7 +6,7 @@ Validation date: **25 November 2026**. Environment: Linux x86_64, Node.js **24.2
 
 | Validation surface | Result | Evidence and limits |
 |---|---|---|
-| Behavioral suite | **PASS** | `npm test`; 147 passed, 0 failed, 0 skipped |
+| Behavioral suite | **PASS** | `npm test`; 148 passed, 0 failed, 0 skipped |
 | Development package checks | **PASS** | `npm run check`; package discovery and syntax checks reported zero problems |
 | Pack integrity | **PASS** | The committed stable documentation pack remains covered by its existing verification record |
 | Pinned source reproductions | **COLLECTED** | Existing gate reproductions remain covered by `tests/gates-regression.test.mjs` |

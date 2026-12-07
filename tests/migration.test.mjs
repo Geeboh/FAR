@@ -45,3 +45,28 @@ test('schema-v1 migration dry run preserves bytes and restore is rehearsal-teste
   const repeated = await migrate(dir, { dryRun: false });
   assert.equal(repeated.status, 'applied');
 });
+
+test('blocked schema-v1 runs migrate to a resumable lifecycle', async t => {
+  const { engine, dir } = await fixture(t);
+  await engine.start();
+  const statePath = path.join(dir, '.far/state.json');
+  const state = JSON.parse(await fs.readFile(statePath, 'utf8'));
+  state.schemaVersion = 1;
+  state.status = 'blocked';
+  delete state.lifecycle;
+  delete state.outcome;
+  delete state.pauseReason;
+  delete state.escalationRequests;
+  delete state.approvalGrants;
+  delete state.budget;
+  delete state.dispatch;
+  delete state.progress;
+  delete state.plan;
+  delete state.learning;
+  state.options = { parallel: 1, modelMode: 'auto' };
+  await fs.writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`);
+  await migrate(dir, { dryRun: false });
+  const migrated = JSON.parse(await fs.readFile(statePath, 'utf8'));
+  assert.equal(migrated.lifecycle, 'paused');
+  assert.equal((await engine.status()).status, 'blocked');
+});

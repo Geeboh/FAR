@@ -169,10 +169,10 @@ async function measureSample(sourceRoot, records, concurrency, modules) {
     let replayBefore, replayAfter, replayBeforeBytes, replayAfterBytes, telemetryBefore, telemetryAfter, telemetryBeforeBytes, telemetryAfterBytes;
     for (const [label, fn] of [
       ['readState', () => modules.readState(fixture.root)],
+      ['gates', () => fixture.engine.gates(false)],
       ['addFinding', () => fixture.engine.addFinding({ title: `Measured unique finding ${randomUUID()}`, paths: ['src/worker.js'], evidence: 'measured', impact: 'measured', remediation: 'measured' })],
       ['settleReplay', () => fixture.engine.settle(fixture.replayInput)],
       ['recordModelUsageDuplicate', () => fixture.engine.recordModelUsage([{ observationKey: 'benchmark-model-observation', observedAt: now(), source: 'benchmark' }])],
-      ['gates', () => fixture.engine.gates()],
       ['verifiedFinding', () => fixture.engine.updateFinding({ id: fixture.linkedFindingId, status: 'verified', implementer: 'benchmark-coordinator', reason: 'Measured current evidence.', evidenceIds: [fixture.linkedEvidenceId] })],
       ['report', () => fixture.engine.report()],
     ]) {
@@ -215,6 +215,7 @@ async function measureSample(sourceRoot, records, concurrency, modules) {
     return {
       setupMs,
       operations,
+      concurrentStartupMs: operationResults.concurrentUnique?.startupMs ?? null,
       diagnostics: { parseMs: parse.durationMs, stringifyMs: stringify.durationMs, cloneMs: clone.durationMs },
       records, concurrency, ledgerBytes: Buffer.byteLength(await fs.readFile(statePath)), logCount: after.runs.length,
       logBytes, expectedHashBytes: after.runs.length * 4096, findings: after.findings.length, tasksDone: after.tasks.filter(task => task.status === 'done').length,
@@ -226,13 +227,13 @@ async function measureSample(sourceRoot, records, concurrency, modules) {
 }
 function runConcurrent(sourceRoot, fixtureRoot, concurrency) {
   return new Promise(resolve => {
-    const children = [], results = [], started = Date.now(); let ready = 0, finished = 0, settled = false, timer;
+    const children = [], results = [], launchedAt = Date.now(); let ready = 0, finished = 0, settled = false, timer, readyAt = null, startedAt = null;
     const stop = error => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       for (const child of children) child.kill('SIGTERM');
-      resolve({ durationMs: Date.now() - started, workers: results, error: error?.message ?? null });
+      resolve({ durationMs: startedAt === null ? null : Date.now() - startedAt, startupMs: readyAt === null ? null : readyAt - launchedAt, workers: results, error: error?.message ?? null });
     };
     timer = setTimeout(() => stop(new Error('benchmark worker timeout')), MAX_CHILD_MS);
     for (let i = 0; i < concurrency; i += 1) {
@@ -244,7 +245,7 @@ function runConcurrent(sourceRoot, fixtureRoot, concurrency) {
         for (;;) {
           const index = buffer.indexOf('\n'); if (index < 0) break;
           const line = buffer.slice(0, index).trim(); buffer = buffer.slice(index + 1);
-          if (line === 'READY') { ready += 1; if (ready === concurrency) for (const item of children) item.stdin.write('GO\n'); }
+          if (line === 'READY') { ready += 1; if (ready === concurrency) { readyAt = Date.now(); startedAt = readyAt; for (const item of children) item.stdin.write('GO\n'); } }
           else if (line) {
             try { results.push(JSON.parse(line)); }
             catch (error) { stop(error); return; }
