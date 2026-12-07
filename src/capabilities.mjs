@@ -30,18 +30,19 @@ export function readToolRegistry(pi = {}) {
 }
 function toolCandidates(registry, matcher) {
   const activeNames = new Set(registry.activeTools);
-  const selected = new Map();
-  const maintenance = new Map();
+  const grouped = new Map();
   for (const tool of registry.tools) {
     const item = candidate(tool, activeNames, registry.activeRegistry);
     if (!item) continue;
     const names = strings([item.name, item.mcpServerName, item.mcpToolName]);
     if (!names.some(name => matcher.test(name))) continue;
     const isMaintenance = names.some(name => MAINTENANCE.test(name));
-    const target = isMaintenance ? maintenance : selected;
-    if (!target.has(item.name)) target.set(item.name, item);
+    const existing = grouped.get(item.name);
+    if (!existing || isMaintenance && !existing.maintenance) grouped.set(item.name, { item, maintenance: isMaintenance });
   }
-  return { selected: [...selected.values()].sort((a, b) => a.name.localeCompare(b.name)), maintenance: [...maintenance.values()].sort((a, b) => a.name.localeCompare(b.name)) };
+  const selected = [], maintenance = [];
+  for (const entry of grouped.values()) (entry.maintenance ? maintenance : selected).push(entry.item);
+  return { selected: selected.sort((a, b) => a.name.localeCompare(b.name)), maintenance: maintenance.sort((a, b) => a.name.localeCompare(b.name)) };
 }
 function visibility(registry) { return registry === 'observed' ? 'not-observed' : 'unknown'; }
 export function analysisCapabilities(registry = readToolRegistry()) {

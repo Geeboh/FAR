@@ -205,7 +205,7 @@ async function measureSample(sourceRoot, records, concurrency, modules) {
     for (const key of ['concurrent', 'nativeConcurrent']) if (budget[key] && budget[key].used > budget[key].limit) errors.push(`concurrency exceeded for ${key}`);
     if (after.findings.length < fixture.state.findings.length + 1) errors.push('unique finding was lost');
     if (!report.includes('VERIFICATION.md') && !report.includes('Executed verification')) errors.push('report missing');
-    if (!report.includes('|PASS|verified')) errors.push('report did not label passing evidence verified');
+    for (const run of after.runs) if (run.status === 'PASS' && !report.includes(`|${run.id}|${run.checkId}|PASS|verified|`)) errors.push(`report did not verify ${run.id}`);
     let logBytes = 0;
     for (const run of after.runs) {
       try { logBytes += (await fs.stat(path.join(fixture.root, run.log))).size; }
@@ -220,6 +220,8 @@ async function measureSample(sourceRoot, records, concurrency, modules) {
       logBytes, expectedHashBytes: after.runs.length * 4096, findings: after.findings.length, tasksDone: after.tasks.filter(task => task.status === 'done').length,
       revision: after.revision, errors,
     };
+  } catch (error) {
+    return { setupMs, operations: {}, diagnostics: { parseMs: null, stringifyMs: null, cloneMs: null }, records, concurrency, ledgerBytes: null, logCount: null, logBytes: null, expectedHashBytes: null, findings: null, tasksDone: null, revision: null, errors: [`sample: ${error.message}`] };
   } finally { await fs.rm(fixture.root, { recursive: true, force: true }); }
 }
 function runConcurrent(sourceRoot, fixtureRoot, concurrency) {
@@ -283,8 +285,8 @@ async function main() {
   const operationNames = [...new Set(samples.flatMap(sample => Object.keys(sample.operations)))];
   const operations = Object.fromEntries(operationNames.map(name => [name, stats(samples.map(sample => sample.operations[name]))]));
   const diagnostics = Object.fromEntries(['parseMs', 'stringifyMs', 'cloneMs'].map(name => [name, stats(samples.map(sample => sample.diagnostics[name]))]));
-  const errors = samples.flatMap(sample => sample.errors);
-  const result = { schema: 1, sourceRoot: path.resolve(args.sourceRoot), runtime: { node: process.version, platform: process.platform, arch: process.arch, cpuCount: os.availableParallelism?.() ?? os.cpus().length, load: os.loadavg?.() ?? null }, parameters: { records: args.records, concurrency: args.concurrency, samples: args.samples }, warmup: { setupMs: warmup.setupMs }, operations, diagnostics, samples, errors, correctness: errors.length === 0 && samples.every(sample => sample.logCount === args.records && sample.expectedHashBytes === sample.logBytes), straceAvailable: await exec('sh', ['-c', 'command -v strace || true']).then(result => !!result.stdout.trim()), attribution: 'Component timings identify JSON and hash work; physical I/O attribution is unknown unless separately traced.' };
+  const errors = [...(warmup.errors ?? []), ...samples.flatMap(sample => sample.errors)];
+  const result = { schema: 1, sourceRoot: path.resolve(args.sourceRoot), runtime: { node: process.version, platform: process.platform, arch: process.arch, cpuCount: os.availableParallelism?.() ?? os.cpus().length, load: os.loadavg?.() ?? null }, parameters: { records: args.records, concurrency: args.concurrency, samples: args.samples }, warmup: { setupMs: warmup.setupMs, errors: warmup.errors ?? [] }, operations, diagnostics, samples, errors, correctness: errors.length === 0 && warmup.logCount === args.records && warmup.expectedHashBytes === warmup.logBytes && samples.every(sample => sample.logCount === args.records && sample.expectedHashBytes === sample.logBytes), straceAvailable: await exec('sh', ['-c', 'command -v strace || true']).then(result => !!result.stdout.trim()), attribution: 'Component timings identify JSON and hash work; physical I/O attribution is unknown unless separately traced.' };
   process.stdout.write(`${JSON.stringify(result)}\n`);
   if (!result.correctness) process.exitCode = 1;
 }

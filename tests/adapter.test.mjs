@@ -48,6 +48,9 @@ test('capability discovery distinguishes unknown from observed absence', () => {
   const maintenance = analysisCapabilities({ tools: [{ name: 'generic', mcpServerName: 'codegraph', mcpToolName: 'sync' }], activeTools: [], registry: 'observed', activeRegistry: 'observed' });
   assert.deepEqual(maintenance.codeGraph.tools, []);
   assert.deepEqual(maintenance.maintenanceTools.map(tool => tool.name), ['generic']);
+  const duplicate = analysisCapabilities({ tools: [{ name: 'same', mcpServerName: 'codegraph', mcpToolName: 'explore' }, { name: 'same', mcpServerName: 'codegraph', mcpToolName: 'sync' }], activeTools: [], registry: 'observed', activeRegistry: 'observed' });
+  assert.deepEqual(duplicate.codeGraph.tools, []);
+  assert.deepEqual(duplicate.maintenanceTools.map(tool => tool.name), ['same']);
 });
 
 test('host doctor tolerates malformed optional tool entries', async t => {
