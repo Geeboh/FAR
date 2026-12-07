@@ -1,10 +1,17 @@
 # Changelog
 
+## 2.2.0 — 2026-11-25
+
+Ledger and capability release.
+
+- Selective current-evidence hashing keeps full historical report validation.
+- Exact settlement replays and duplicate telemetry avoid durable no-op writes.
+- Doctor and workflow context discover optional Tree-sitter, CodeGraph and Ponytail capabilities without installing or enabling them.
+- Added benchmark coverage, migration compatibility guards and release packaging checks.
+
 ## 2.1.0 — 2026-11-25
 
 Stable M7/M8 increment.
-
-Stable M7/M8 release.
 
 - Disabled-by-default compact local observations and sanitized versioned exports.
 - Evidence-backed advisory lessons, bounded root-cause groups and structural-assessment tasks.

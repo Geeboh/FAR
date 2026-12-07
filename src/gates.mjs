@@ -1,4 +1,5 @@
 import { hash } from './io.mjs';
+import { executionEnvironmentIdentity } from './runner.mjs';
 import { TERMINAL_TASK } from './scheduler.mjs';
 export const MODES = ['audit', 'plan', 'remediate', 'verify', 'full'];
 
@@ -12,11 +13,25 @@ export function latestRun(s, check) {
   return s.runs.filter(r => r.checkId === check.id && r.specHash === check.specHash && (r.contextKey ?? check.contextKey ?? 'default') === (check.contextKey ?? 'default')).at(-1);
 }
 
-export function runIsFresh(run, check, snap) {
+export function evidenceRunIds(s, extraIds = []) {
+  const ids = new Set(extraIds);
+  if (['audit', 'plan'].includes(s.mode) && ids.size === 0) return ids;
+  for (const check of s.checks.filter(item => item.required)) {
+    const run = latestRun(s, check);
+    if (run) ids.add(run.id);
+  }
+  for (const finding of s.findings.filter(item => item.status === 'verified')) {
+    for (const id of finding.evidenceIds ?? []) ids.add(id);
+  }
+  return ids;
+}
+
+export function runIsFresh(run, check, snap, environment = executionEnvironmentIdentity()) {
   return !!run && run.integrity !== false && run.status === 'PASS' &&
     run.specHash === check.specHash &&
     (run.contextKey ?? check.contextKey ?? 'default') === (check.contextKey ?? 'default') &&
-    run.snapshot === snap.digest && run.afterSnapshot === snap.digest;
+    run.snapshot === snap.digest && run.afterSnapshot === snap.digest &&
+    (!run.environment?.identity || run.environment.identity === environment.identity);
 }
 
 function reviewKey(review) {
@@ -60,15 +75,17 @@ export function contractHash(s) {
 }
 
 function planActionCoverage(s) {
-  const uncovered = s.findings.filter(f =>
-    !['verified', 'dismissed', 'deferred'].includes(f.status) &&
-    !f.planCoverage?.kind,
-  );
+  const covered = finding => {
+    if (finding.status === 'verified') return true;
+    if (['dismissed', 'deferred'].includes(finding.status) && finding.planCoverage?.kind === 'disposition') return true;
+    return finding.planCoverage?.kind === 'task' && finding.planCoverage.taskIds?.some(id => s.tasks.some(task => task.id === id && task.findingIds?.includes(finding.id)));
+  };
+  const uncovered = s.findings.filter(f => !covered(f));
   return { covered: uncovered.length === 0, uncovered: uncovered.map(f => f.id) };
 }
 
 export function evaluate(s, snap, { final = true } = {}) {
-  const c = coverage(s, snap), criteria = [];
+  const c = coverage(s, snap), criteria = [], environment = executionEnvironmentIdentity();
   const add = (id, passed, detail) => criteria.push({ id, status: passed ? 'PASS' : 'FAIL', detail });
   add('inventory', snap.files.length > 0 && s.inventory?.digest === snap.digest, { files: snap.files.length, current: s.inventory?.digest === snap.digest });
   add('review-coverage', c.total > 0 && c.reviewed === c.total, c);
@@ -94,7 +111,7 @@ export function evaluate(s, snap, { final = true } = {}) {
     !f.evidenceIds.every(id => {
       const r = s.runs.find(x => x.id === id);
       const ck = r && s.checks.find(x => x.id === r.checkId);
-      return ck && latestRun(s, ck)?.id === r.id && runIsFresh(r, ck, snap);
+      return ck && latestRun(s, ck)?.id === r.id && runIsFresh(r, ck, snap, environment);
     })
   ));
   add('finding-disposition', undecided.length === 0 && badDeferrals.length === 0, [...undecided, ...badDeferrals].map(f => f.id));
@@ -103,7 +120,7 @@ export function evaluate(s, snap, { final = true } = {}) {
   add('tasks-settled', unfinished.length === 0 && !s.checkBatch, unfinished.map(t => ({ id: t.id, status: t.status })));
   const checks = s.checks.filter(x => x.required).map(check => {
     const last = latestRun(s, check);
-    return { id: check.id, passed: runIsFresh(last, check, snap), last: last?.status ?? 'NOT_RUN', integrity: last?.integrityReason ?? 'not checked' };
+    return { id: check.id, passed: runIsFresh(last, check, snap, environment), last: last?.status ?? 'NOT_RUN', integrity: last?.integrityReason ?? 'not checked' };
   });
   add('mandatory-checks', checks.length > 0 && checks.every(x => x.passed), checks);
   if (final) {

@@ -5,6 +5,18 @@ import path from 'node:path';
 import { fixture, passCheck, ready } from './helpers.mjs';
 import { runProcess, checkSpec, checkWaves } from '../src/runner.mjs';
 test('real successful process records PASS with log/hash and exit status', async t => { const { engine, dir } = await fixture(t); await engine.start(); await engine.addCheck(passCheck()); const r = (await engine.runChecks()).results[0]; assert.equal(r.status, 'PASS'); assert.equal(r.exitCode, 0); assert.match(await fs.readFile(path.join(dir, r.log), 'utf8'), /passed/); });
+
+test('runtime identity drift invalidates passing evidence', async t => {
+  const { engine, dir } = await fixture(t);
+  await engine.start();
+  await engine.addCheck(passCheck());
+  await engine.runChecks();
+  const statePath = path.join(dir, '.far/state.json');
+  const state = JSON.parse(await fs.readFile(statePath, 'utf8'));
+  state.runs[0].environment.identity = 'changed-runtime';
+  await fs.writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`);
+  assert.equal((await engine.gates()).criteria.find(c => c.id === 'mandatory-checks').status, 'FAIL');
+});
 test('real failing process records FAIL', async t => { const { engine } = await fixture(t); await engine.start(); await engine.addCheck(passCheck('bad', { argv: [process.execPath, '-e', 'process.exit(7)'] })); const r = (await engine.runChecks()).results[0]; assert.equal(r.status, 'FAIL'); assert.equal(r.exitCode, 7); });
 test('timeout terminates a hung check', async t => { const { engine } = await fixture(t); await engine.start(); await engine.addCheck(passCheck('hang', { argv: [process.execPath, '-e', 'setInterval(()=>{},1000)'], timeoutMs: 150 })); const r = (await engine.runChecks()).results[0]; assert.equal(r.status, 'TIMEOUT'); assert(r.durationMs < 5000); });
 test('abort signal cancels without a false PASS', async t => { const { dir } = await fixture(t); const controller = new AbortController(); const p = runProcess([process.execPath, '-e', 'setInterval(()=>{},1000)'], { cwd: dir, timeoutMs: 5000, signal: controller.signal }); setTimeout(() => controller.abort(), 100); const r = await p; assert(r.cancelled); assert.notEqual(r.exitCode, 0); });

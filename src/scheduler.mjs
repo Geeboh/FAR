@@ -59,7 +59,7 @@ export function selectWave(s, { isolation = false, limit = s.options.parallel } 
   requireThat(Number.isInteger(limit) && limit >= 1 && limit <= 32, 'Wave limit must be 1..32');
   validateGraph(s.tasks);
   const active = s.tasks.filter(t => t.status === 'running');
-  const available = Math.max(0, Math.min(32, limit, s.options.parallel) - active.length);
+  const available = Math.max(0, Math.min(32, limit, s.options.parallel, s.options.policy?.execution?.maxWorkers ?? 32) - active.length);
   const by = new Map(s.tasks.map(t => [t.id, t]));
   const pending = s.tasks.filter(t => t.status === 'pending' && t.dependsOn.every(id => TERMINAL_TASK.has(by.get(id)?.status)));
   const selected = [];
@@ -72,7 +72,7 @@ export function selectWave(s, { isolation = false, limit = s.options.parallel } 
   return selected;
 }
 export function leaseWave(s, opts) {
-  const selected = selectWave(s, opts);
+  const selected = opts.selected ?? selectWave(s, opts);
   for (const t of selected) {
     t.status = 'running'; t.lease = randomUUID(); t.fencingGeneration = (t.fencingGeneration ?? 0) + 1; t.dispatchKey = randomUUID();
     t.leaseExpiresAt = new Date(Date.now() + (opts.leaseTimeoutSeconds ?? 1800) * 1000).toISOString();

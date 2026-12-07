@@ -3,6 +3,7 @@ import { FarEngine } from './engine.mjs';
 import { definitions } from './schemas.mjs';
 import { invoke, permission } from './actions.mjs';
 import { HELP, ACTIVE_CONTEXT, objective, parseCommand } from './workflow.mjs';
+import { analysisCapabilities, formatAnalysisCapabilities, formatPonytailCapabilities, ponytailCapabilities, readToolRegistry } from './capabilities.mjs';
 import { MODES } from './gates.mjs';
 import { now, requireThat, hash } from './io.mjs';
 export const FAR_AGENTS = ['far-auditor', 'far-fixer', 'far-investigator', 'far-complex-fixer', 'far-reviewer', 'far-deep-fixer', 'far-deep-reviewer'];
@@ -41,16 +42,19 @@ export async function modelsStatus(ctx, engine, tools = []) {
     registryAvailable: typeof ctx.models?.resolve === 'function', note: 'Role names are your configuration; no benchmark ranking or price claim. Native operator overrides take precedence in auto mode. Actual execution is recorded only when native task metadata is observed. Escalation upgrades remain shelved because exact route enforcement and trusted approval origin are unavailable.' };
 }
 export async function hostDoctor(pi, ctx, engine) {
-  const tools = typeof pi.getAllTools === 'function' ? pi.getAllTools() : [];
+  const registry = readToolRegistry(pi);
+  const tools = registry.tools;
   const commands = typeof pi.getCommands === 'function' ? pi.getCommands() : [];
   return { ...await engine.doctor(), host: {
     runtime: ctx.mode ?? 'unknown', agentIdentity: ctx.agent?.kind ?? 'unavailable',
-    registeredFarTools: tools.filter(t => t.name === 'far' || t.name.startsWith('far_')).map(t => t.name),
+    registeredFarTools: tools.filter(t => t.name === 'far' || t.name?.startsWith('far_')).map(t => t.name),
     nativeTaskRegistered: tools.some(t => t.name === 'task'), nativeGoalRegistered: tools.some(t => t.name === 'goal'),
     goalModeControl: typeof ctx.sessionModes?.set === 'function', modelRegistry: typeof ctx.models?.resolve === 'function',
     farCommand: commands.some(c => c.name === 'far'),
     skillCommandObserved: commands.some(c => c.name?.includes('freeze-audit-remediate')),
-    instruction: 'The skill is advertised through conventional skills discovery. Inspect native task schema for batch/isolation support; missing registry visibility is UNKNOWN, not proof of absence. This diagnostic does not perform a paid model call.' }, models: await modelsStatus(ctx, engine, tools) };
+    analysisTools: analysisCapabilities(registry),
+    ponytailSkills: ponytailCapabilities(ctx),
+    instruction: 'The skill is advertised through conventional skills discovery. Inspect native task schema for batch/isolation support; missing registry visibility is UNKNOWN, not proof of absence. Optional structural tools and Ponytail skills are candidates only; this diagnostic does not execute them or perform a paid model call.' }, models: await modelsStatus(ctx, engine, tools) };
 }
 export default function freezeAuditRemediate(pi) {
   requireThat(pi && typeof pi.registerTool === 'function' && typeof pi.registerCommand === 'function' && typeof pi.on === 'function' && pi.zod, 'FAR requires OMP extension registration and injected pi.zod. See docs/COMPATIBILITY.md.');
@@ -157,8 +161,8 @@ export default function freezeAuditRemediate(pi) {
     try {
       const engine = await engineFor(ctx), s = await engine.state(false);
       if (s?.status === 'active') {
-        const sum = engine.summary(s);
-        return { message: { customType: 'far-context', content: `${ACTIVE_CONTEXT}\nState: mode=${sum.mode}; stage=${sum.stage}; reviewed=${sum.coverage.reviewed}/${sum.coverage.total}; running=${sum.tasks.running}; blocked=${sum.tasks.blocked}. Refresh far_gate before completion.`, display: false, attribution: 'agent' } };
+        const sum = engine.summary(s), analysis = analysisCapabilities(readToolRegistry(pi)), ponytail = ponytailCapabilities(ctx);
+        return { message: { customType: 'far-context', content: `${ACTIVE_CONTEXT}\n${formatAnalysisCapabilities(analysis)}\n${formatPonytailCapabilities(ponytail, sum.mode)}\nState: mode=${sum.mode}; stage=${sum.stage}; reviewed=${sum.coverage.reviewed}/${sum.coverage.total}; running=${sum.tasks.running}; blocked=${sum.tasks.blocked}. Refresh far_gate before completion.`, display: false, attribution: 'agent' } };
       }
       if (/feature[ -]freeze|codebase harden|bug squash|freeze.audit.remediate|\[FAR\]/i.test(event.prompt ?? ''))
         return { message: { customType: 'far-discovery', content: 'The Freeze Audit Remediate plugin is available. Read skill://freeze-audit-remediate and call far(action=help/start). It provides durable evidence, parallel task scheduling, model-aware agents and no user-testing gates. Do not initialize an unrelated workflow without the user request.', display: false, attribution: 'agent' } };
@@ -191,7 +195,7 @@ export default function freezeAuditRemediate(pi) {
         if (tool.toolName !== 'task') continue;
         for (const r of tool.details?.results ?? []) {
           if (!FAR_AGENTS.includes(r.agent)) continue;
-          const key = hash([tool.toolCallId, r.id, r.agent, r.resolvedModel, r.exitCode]);
+          const key = hash([tool.toolCallId, r.id, r.agent, r.resolvedModel, r.exitCode, r.usage ?? null, r.tokens ?? null]);
           if (seenUsage.has(key)) continue; seenUsage.add(key);
           records.push({ observedAt: now(), observationKey: key, source: 'native-task-result-metadata', agent: r.agent, agentId: r.id ?? null,
             resolvedModel: serializable(r.resolvedModel ?? null), resolvedModelIdentity: serializable(r.resolvedModelIdentity ?? null),

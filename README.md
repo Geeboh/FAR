@@ -1,6 +1,6 @@
 # OMP Freeze Audit Remediate
 
-**Stable 2.1.0 · workflow policy v5 · local advisory learning · no user testing**
+**Release 2.2.0 · workflow policy v5 · local advisory learning · parallel-first · no user testing**
 
 An executable Oh My Pi extension for feature freeze, repository-wide audit, bug remediation, pragmatic DRY/KISS cleanup and automated release qualification. It combines a discoverable skill, seven specialist agent definitions, eight model-callable tools, a slash command, a durable local ledger, a conflict-aware scheduler and a real command/evidence runner.
 
@@ -8,27 +8,27 @@ An executable Oh My Pi extension for feature freeze, repository-wide audit, bug 
 
 ## Install once
 
-Requires an existing OMP installation, Node.js 22+, Bun 1.4.5+ and Git. The generated installer installs Bun when missing. Model calls still need your working OMP provider configuration.
+Requires an existing OMP installation, Node.js 22+, Bun 1.4.5+ and Git. The generated installer requires Bun and does not download or execute a remote runtime installer. Model calls still need your working OMP provider configuration.
 
 From the directory containing the distributed single-file installer:
 
 ```bash
-node ./omp-freeze-audit-remediate-2.1.0-install.mjs \
-  "$HOME/.local/share/omp-freeze-audit-remediate-2.1.0"
-omp plugin link "$HOME/.local/share/omp-freeze-audit-remediate-2.1.0"
+node ./omp-freeze-audit-remediate-2.2.0-install.mjs \
+  "$HOME/.local/share/omp-freeze-audit-remediate-2.2.0"
+omp plugin link "$HOME/.local/share/omp-freeze-audit-remediate-2.2.0"
 ```
 
-The installer verifies embedded files, installs or reuses Bun 1.4.5+, refuses an existing destination, and does not change OMP configuration. Missing-Bun installation needs network access and Linux/macOS `unzip`. `omp plugin link` is the explicit separate registration step. Keep the installed directory in place. Start a **new OMP session** to load it.
+The installer verifies embedded files, requires Bun 1.4.5+, refuses an existing destination, and does not change OMP configuration. `omp plugin link` is the explicit separate registration step. Keep the installed directory in place. Start a **new OMP session** to load it.
 The release builder uses `package.json` identity and a tracked allowlist. It writes manifests and receipts only to the output directory. Development checks do not require the source manifest to be current.
 
-Alternatively extract the ZIP outside the repository being audited and link its `omp-freeze-audit-remediate-2.1.0` directory. Do not copy only `src/index.js`: the package root contains the agents and skill needed for discovery.
+Alternatively extract the ZIP outside the repository being audited and link its `omp-freeze-audit-remediate-2.2.0` directory. Do not copy only `src/index.js`: the package root contains the agents and skill needed for discovery.
 
 ## Recommended full run
 
 From an interactive terminal:
 
 ```bash
-node "$HOME/.local/share/omp-freeze-audit-remediate-1.0.0/bin/far.mjs" \
+node "$HOME/.local/share/omp-freeze-audit-remediate-2.2.0/bin/far.mjs" \
   launch full --root /path/to/project --parallel 4 --models auto
 ```
 
@@ -42,7 +42,7 @@ After linking, start with the supplied static four-worker overlay:
 
 ```bash
 cd /path/to/project
-omp --config "$HOME/.local/share/omp-freeze-audit-remediate-1.0.0/configs/parallel-safe.yml" --no-prewalk --yolo
+omp --config "$HOME/.local/share/omp-freeze-audit-remediate-2.2.0/configs/parallel-safe.yml" --no-prewalk --yolo
 ```
 
 Then:
@@ -141,9 +141,9 @@ No automatic publishing, production deployment, destructive database operations,
 No dependency installation is needed to run the supplied tests:
 
 ```bash
-cd /path/to/omp-freeze-audit-remediate-1.0.0
+cd /path/to/omp-freeze-audit-remediate-2.2.0
 npm test
 npm run check
 ```
 
-The tests use temporary repositories and fixtures, not a paid provider. Stable `2.1.0` adds disabled-by-default local advisory learning and measured M8 decisions to the 2.0.0 core. Live OMP route enforcement, provider calls, Bun and non-Linux behavior remain limited as documented.
+The tests use temporary repositories and fixtures, not a paid provider. Release `2.2.0` includes disabled-by-default local advisory learning, selective evidence validation, no-op ledger writes and optional structural capability discovery. Live OMP route enforcement, provider calls, Bun and non-Linux behavior remain limited as documented.

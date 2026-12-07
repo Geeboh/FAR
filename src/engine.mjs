@@ -2,14 +2,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { VERSION, STATE_DIR, now, hash, requireThat, text, relative, repositoryRoot, snapshot, gitState, git, readState, withLock, atomicWrite, mutate, event, repairDeadLock, noSymlinks, fileHash } from './io.mjs';
-import { MODES, coverage, evaluate, runIsFresh, reviewIsFresh, reviewAllows, contractHash } from './gates.mjs';
+import { VERSION, STATE_DIR, now, hash, requireThat, text, relative, repositoryRoot, snapshot, gitState, git, readState, withLock, atomicWrite, mutate, unchanged, event, repairDeadLock, noSymlinks, fileHash } from './io.mjs';
+import { MODES, coverage, evaluate, evidenceRunIds, runIsFresh, reviewIsFresh, reviewAllows, contractHash } from './gates.mjs';
 import { makeTask, validateGraph, leaseWave, selectWave, settleTask, agentFor, tier } from './scheduler.mjs';
-import { DEFAULT_POLICY, normalizePolicy, envelope, proposal, decideEscalation, approve, consumeGrant, emptyBudget, reserve, settleReservation } from './policy.mjs';
+import { DEFAULT_POLICY, normalizePolicy, envelope, proposal, decideEscalation, approve, consumeGrant, emptyBudget, updateBudgetLimits, reserve, settleReservation } from './policy.mjs';
 import { checkSpec, checkWaves, executeCheck } from './runner.mjs';
 import { inspectMigration, migrate as migrateLedger, restore as restoreLedger } from './migrations.mjs';
 import { createLearningState, recordObservation, proposeLesson, validateLesson, groupRootCause, exportLearning } from './learning.mjs';
 const ACTIVE = ['active', 'paused', 'blocked'];
+import { analysisCapabilities, ponytailCapabilities, readToolRegistry } from './capabilities.mjs';
 function options(input = {}, base = {}) {
   const parallel = input.parallel ?? base.parallel ?? Math.max(1, Math.min(4, os.availableParallelism?.() ?? os.cpus().length));
   const modelMode = input.modelMode ?? base.modelMode ?? 'auto';
@@ -31,6 +32,8 @@ function options(input = {}, base = {}) {
   return { parallel, modelMode, profile: policy.profile, policy, scope };
 }
 function assertActive(s) { requireThat(s.status === 'active', `Run is ${s.status}; explicitly resume it before changes`, 'RUN_INACTIVE'); }
+function assertOpen(s) { requireThat(s.status !== 'complete' && s.lifecycle !== 'closed', 'Closed runs cannot accept new work', 'RUN_CLOSED'); }
+
 function contentInput(paths) { requireThat(Array.isArray(paths) && paths.length > 0, 'paths must be a nonempty array'); return paths.map(x => relative(x)); }
 function actor(v) { return text(v, 'actor', 300); }
 function counts(s) {
@@ -174,7 +177,15 @@ export class FarEngine {
       throw new Error(`Unknown learning action ${action}`);
     });
   }
-  async configure(input) { return mutate(this.root, s => { s.options = options(input, s.options); event(s, 'options-changed', s.options); return s.options; }); }
+  async configure(input) {
+    return mutate(this.root, s => {
+      requireThat(s.status !== 'complete' && s.lifecycle !== 'closed', 'Closed runs cannot be reconfigured', 'RUN_CLOSED');
+      const nextOptions = options(input, s.options);
+      s.budget = updateBudgetLimits(s.budget, nextOptions.policy);
+      s.options = nextOptions; s.finalAssessment = null;
+      event(s, 'options-changed', s.options); return s.options;
+    });
+  }
   async setEscalationMode(mode, { trusted = false } = {}) {
     requireThat(trusted, 'Escalation policy changes require the trusted user control path', 'UNTRUSTED_APPROVAL');
     return mutate(this.root, s => {
@@ -278,7 +289,8 @@ export class FarEngine {
   }
   async changeMode(mode, reason) {
     requireThat(MODES.includes(mode), 'Invalid mode'); reason = text(reason, 'scope-change reason');
-    return mutate(this.root, s => { requireThat(!s.tasks.some(t => t.status === 'running') && !s.checkBatch, 'Settle running work before a mode change');
+    return mutate(this.root, s => {
+      assertOpen(s); requireThat(!s.tasks.some(t => t.status === 'running') && !s.checkBatch, 'Settle running work before a mode change');
       const before = s.mode; s.mode = mode; s.status = 'active'; s.lifecycle = 'active'; s.outcome = null; s.pauseReason = null; s.stage = 'feature-freeze'; s.finalAssessment = null;
       event(s, 'mode-changed', { before, after: mode, reason }); return this.summary(s); });
   }
@@ -347,7 +359,10 @@ export class FarEngine {
     reason = text(reason, 'disposition reason');
     const snap = await this.scopedSnapshot();
     return mutate(this.root, async s => {
-      assertActive(s); const checked = await this.validatedEvidence(s); const f = s.findings.find(x => x.id === id); requireThat(f, 'Unknown finding');
+      assertActive(s); const f = s.findings.find(x => x.id === id); requireThat(f, 'Unknown finding');
+      const checked = status === 'verified' ? await this.validatedEvidence(s, new Set(evidenceIds)) : s;
+      if (['open', 'in_progress', 'fixed', 'blocked'].includes(status) && ['dismissed', 'deferred'].includes(f.status)) f.planCoverage = null;
+
       if (status === 'deferred') requireThat(!f.releaseBlocking && !['critical', 'high'].includes(f.severity), 'Release blockers cannot be silently deferred');
       if (implementer) f.implementer = actor(implementer);
       if (status === 'verified') {
@@ -408,7 +423,7 @@ export class FarEngine {
         // Bounded review batches prevent one giant directory monopolizing a worker.
         for (let i = 0; i < paths.length; i += 60) {
           const batch = paths.slice(i, i + 60), t = makeTask({ title: `Audit ${component} (${i + 1}-${i + batch.length})`, kind: 'audit', readPaths: batch, priority: 50,
-            instructions: 'Read every assigned file and its necessary contracts. Audit correctness, security, resource/concurrency handling, DRY/KISS, tests and docs. Return per-file review evidence and confirmed/suspected findings separately. No source edits. Enumeration alone is not review. Report unreviewed/binary/external areas honestly.' }, s.tasks.length + created.length);
+            instructions: 'Read every assigned file and its necessary contracts. Audit correctness, security, resource/concurrency handling, DRY/KISS, tests and docs. Return per-file review evidence and confirmed/suspected findings separately. No source edits. Enumeration alone is not review. Report unreviewed/binary/external areas honestly. If the runtime advertises optional Tree-sitter, ast-grep, CodeGraph or Ponytail skills, inspect the exact schema or skill URI before bounded use. Treat parse errors, graph freshness and missing skills as limitations, never as evidence or permission to widen scope.' }, s.tasks.length + created.length);
           t.seeded = true; created.push(t);
         }
       }
@@ -428,7 +443,23 @@ export class FarEngine {
         s.status = 'blocked'; s.lifecycle = 'closed'; s.outcome = 'BUDGET_EXHAUSTED'; event(s, 'run-stopped', { outcome: s.outcome, reason: 'max-waves' });
         return { tasks: [], instruction: 'No new dispatch. Run wave budget exhausted; resume only after an explicit policy or scope decision.' };
       }
-      const tasks = leaseWave(s, { isolation, limit, leaseTimeoutSeconds: s.options.policy?.execution?.workerTimeoutSeconds ?? 1800 });
+      const execution = s.options.policy?.execution ?? {}, calls = 1, inputTokens = execution.maxInputTokensPerCall, outputTokens = execution.maxOutputTokensPerCall;
+      requireThat(Number.isSafeInteger(inputTokens) && Number.isSafeInteger(outputTokens), 'Native task budget is not representable', 'BUDGET_INVALID');
+      s.budget.nativeConcurrent ??= { limit: execution.maxWorkers ?? s.options.parallel, used: 0 };
+      let budget = s.budget;
+      const selected = selectWave(s, { isolation, limit }), admitted = [];
+      for (const task of selected) {
+        const reservationKey = `task:${s.runId}:${task.id}:${(task.fencingGeneration ?? 0) + 1}`;
+        try {
+          const reserved = reserve(budget, { kind: 'native-task', digest: hash({ kind: 'native-task', runId: s.runId, taskId: task.id, fencing: (task.fencingGeneration ?? 0) + 1 }), maxCalls: calls, maxInputTokens: inputTokens, maxOutputTokens: outputTokens, maxCostMicro: null }, reservationKey);
+          budget = reserved.budget; task.budgetReservationKey = reservationKey; admitted.push(task);
+        } catch (e) {
+          if (admitted.length === 0 || !['BUDGET_EXHAUSTED', 'SLOT_EXHAUSTED'].includes(e.code)) throw e;
+          break;
+        }
+      }
+      s.budget = budget;
+      const tasks = leaseWave(s, { isolation, limit, selected: admitted, leaseTimeoutSeconds: s.options.policy?.execution?.workerTimeoutSeconds ?? 1800 });
       s.progress.waves += 1;
       if (tasks.length === 0) {
         s.progress.noProgressWaves += 1;
@@ -445,13 +476,15 @@ export class FarEngine {
   }
   async settle(input) {
     return mutate(this.root, s => {
-      s.idempotency ??= {};
       const key = input.idempotencyKey;
-      if (key && s.idempotency[key]) {
-        requireThat(s.idempotency[key].inputHash === hash(input), 'Idempotency key was reused with different task result', 'IDEMPOTENCY_MISMATCH');
-        return s.idempotency[key].result;
+      const existing = key && s.idempotency?.[key];
+      if (existing) {
+        requireThat(existing.inputHash === hash(input), 'Idempotency key was reused with different task result', 'IDEMPOTENCY_MISMATCH');
+        return unchanged(existing.result);
       }
+      s.idempotency ??= {};
       const t = settleTask(s, input);
+      if (t.budgetReservationKey) s.budget = settleReservation(s.budget, t.budgetReservationKey, input.usage ?? {}, 'SETTLED').budget;
       recordProgress(s, 'task-settled');
       event(s, 'task-settled', { id: t.id, status: t.status });
       if (key) s.idempotency[key] = { inputHash: hash(input), result: t };
@@ -469,8 +502,12 @@ export class FarEngine {
   }
   async reopenTask(id, reason) {
     reason = text(reason, 'new evidence or retry reason');
-    return mutate(this.root, s => { const t = s.tasks.find(x => x.id === id); requireThat(t && t.status !== 'running', 'Task missing or still running; settle its lease first');
-      t.status = 'pending'; t.history.push({ at: now(), outcome: 'reopened', reason }); event(s, 'task-reopened', { id, reason }); return t; });
+    return mutate(this.root, s => {
+      assertOpen(s);
+      const t = s.tasks.find(x => x.id === id);
+      requireThat(t && t.status !== 'running', 'Task missing or still running; settle its lease first');
+      t.status = 'pending'; t.history.push({ at: now(), outcome: 'reopened', reason }); event(s, 'task-reopened', { id, reason }); return t;
+    });
   }
   async addCheck(input, reason) {
     const spec = checkSpec(input);
@@ -532,10 +569,15 @@ export class FarEngine {
       const review = { id: `R${String(s.reviews.length + 1).padStart(4, '0')}`, scope, reviewer, implementer, verdict, evidence, summary, findingIds, snapshot: snap.digest, contractRevision: s.contract.revision, subjectKey: hash({ scope, snapshot: snap.digest, contractRevision: s.contract.revision, findingIds: [...findingIds].sort() }), at: now(), provenance: 'agent-review-attestation' };
       s.reviews.push(review); event(s, 'review-recorded', { id: review.id, verdict }); return review; });
   }
-  async validatedEvidence(s) {
-    const checked = structuredClone(s);
+  async validatedEvidence(s, ids = null) {
+    const selected = ids instanceof Set ? ids : null;
+    const checked = { ...s, runs: s.runs.map(run => {
+      if (run.status !== 'PASS') return run;
+      if (selected && !selected.has(run.id)) return { ...run, integrity: false, integrityReason: 'not checked for this operation' };
+      return { ...run };
+    }) };
     for (const r of checked.runs) {
-      if (r.status !== 'PASS') continue;
+      if (r.status !== 'PASS' || selected && !selected.has(r.id)) continue;
       try {
         requireThat(typeof r.id === 'string' && /^E-[a-f0-9-]+$/.test(r.id) && r.log === `.far/evidence/${r.id}.log`, 'Unexpected evidence path');
         await noSymlinks(this.root, r.log, false);
@@ -545,12 +587,12 @@ export class FarEngine {
     }
     return checked;
   }
-  async gates(final = true) { const s = await this.validatedEvidence(await this.state()); return evaluate(s, await this.scopedSnapshot(), { final }); }
+  async gates(final = true) { const state = await this.state(); const s = await this.validatedEvidence(state, evidenceRunIds(state)); return evaluate(s, await this.scopedSnapshot(), { final }); }
   async advance() {
     const snap = await this.scopedSnapshot();
     return mutate(this.root, async s => {
       assertActive(s); requireThat(!['audit', 'plan'].includes(s.mode), 'Audit/plan modes do not enter release stages');
-      const g = evaluate(await this.validatedEvidence(s), snap, { final: false }); requireThat(g.allPassed, `Stage gate failed: ${g.criteria.filter(c => c.status === 'FAIL').map(c => c.id).join(', ')}`, 'GATE_FAILED');
+      const g = evaluate(await this.validatedEvidence(s, evidenceRunIds(s)), snap, { final: false }); requireThat(g.allPassed, `Stage gate failed: ${g.criteria.filter(c => c.status === 'FAIL').map(c => c.id).join(', ')}`, 'GATE_FAILED');
       requireThat(s.stage !== 'release-candidate', 'Already at release candidate; run final review/finish');
       s.stage = s.stage === 'feature-freeze' ? 'code-freeze' : 'release-candidate'; event(s, 'stage-advanced', { stage: s.stage, snapshot: snap.digest }); return this.summary(s);
     });
@@ -558,9 +600,9 @@ export class FarEngine {
   async finish() {
     const snap = await this.scopedSnapshot();
     return mutate(this.root, async s => {
-      assertActive(s); const g = evaluate(await this.validatedEvidence(s), snap);
+      assertActive(s); const g = evaluate(await this.validatedEvidence(s, evidenceRunIds(s)), snap);
       requireThat(g.allPassed, `Cannot finish: ${g.criteria.filter(c => c.status === 'FAIL').map(c => c.id).join(', ')}`, 'GATE_FAILED');
-      s.status = 'complete'; s.finalAssessment = { ...g, at: now() }; event(s, 'run-completed', { readiness: g.readiness, snapshot: snap.digest }); return s.finalAssessment;
+      s.status = 'complete'; s.lifecycle = 'closed'; s.finalAssessment = { ...g, at: now() }; event(s, 'run-completed', { readiness: g.readiness, snapshot: snap.digest }); return s.finalAssessment;
     });
   }
   async prepareBranch() {
@@ -575,7 +617,22 @@ export class FarEngine {
     return { branch, baseline: g.head, rollback: 'Review the commits and revert selected remediation commits on the remediation branch. Never reset unrelated user work.' };
   }
   async recordModelUsage(records) {
-    return mutate(this.root, s => { const fresh = records.filter(r => !s.modelUsage.some(old => old.observationKey === r.observationKey)); s.modelUsage.push(...fresh); return { recorded: fresh.length }; });
+    return mutate(this.root, s => {
+      const fresh = records.filter(r => !s.modelUsage.some(old => old.observationKey === r.observationKey));
+      if (fresh.length === 0) return unchanged({ recorded: 0, settledTasks: [] });
+      const settledTasks = [];
+      for (const record of fresh) {
+        const task = record.agentId && s.tasks.find(item => item.workerId === record.agentId && item.budgetReservationKey && item.status === 'running');
+        const usage = record.usage;
+        if (task && usage && ['calls', 'inputTokens', 'outputTokens', 'costMicro'].every(key => Number.isSafeInteger(usage[key]) || (key === 'costMicro' && usage[key] === null))) {
+          s.budget = settleReservation(s.budget, task.budgetReservationKey, usage, 'SETTLED').budget;
+          task.budgetObservationKey = record.observationKey;
+          settledTasks.push(task.id);
+        }
+      }
+      s.modelUsage.push(...fresh);
+      return { recorded: fresh.length, settledTasks };
+    });
   }
   async report() {
     const s = await this.validatedEvidence(await this.state()), snap = await this.scopedSnapshot(), g = evaluate(s, snap);
@@ -585,7 +642,7 @@ export class FarEngine {
       'README.md': `${header}# Freeze Audit Remediate\n\nMode: **${s.mode}** | Workflow: **${s.status}** | Stage: **${s.stage}**\n\nCurrent readiness: **${g.readiness}**. ${g.qualification}\n\nSource snapshot: \`${snap.digest}\`\n\nReview coverage: ${coverage(s, snap).reviewed}/${snap.files.length}.\n\nNo user testing or user acceptance gate exists.\n\n## Gates\n${g.criteria.map(c => `- ${c.id}: ${c.status}`).join('\n')}\n\n## Reports\n[Findings](DEFECT-REGISTER.md) | [Inventory](INVENTORY.md) | [Checks](VERIFICATION.md) | [Continuation](CONTINUATION.md) | [Model usage](MODEL-USAGE.md)\n`,
       'DEFECT-REGISTER.md': `${header}# Findings\n\n| ID | Severity | Status | Title | Evidence |\n|---|---|---|---|---|\n${s.findings.map(f => `|${f.id}|${f.severity}|${f.status}|${esc(f.title)}|${esc(f.evidence)}|`).join('\n')}\n\nFull root cause, disposition history, tests and commits are in state.json.\n`,
       'INVENTORY.md': `${header}# Inventory\n\n${snap.scope}\n\n| Path | Kind | Current review |\n|---|---|---|\n${snap.files.map(f => `|${esc(f.path)}|${f.kind}|${s.coverage[f.path]?.hash === f.hash && s.coverage[f.path]?.kind === f.kind && s.coverage[f.path]?.executable === f.executable ? 'Recorded' : 'Missing/stale'}|`).join('\n')}\n\nIgnored files and external submodule internals are not silently claimed as reviewed. Boundary decisions: \`${JSON.stringify(s.boundaries)}\`.\n`,
-      'VERIFICATION.md': `${header}# Executed verification\n\n| Evidence | Check | Recorded result | Integrity | Snapshot | Log |\n|---|---|---|---|---|---|\n${s.runs.map(r => `|${r.id}|${r.checkId}|${r.status}|${r.integrity === false ? 'INVALID: ' + esc(r.integrityReason) : r.log ? 'verified' : 'no log'}|${r.snapshot?.slice(0, 12) ?? '-'}|${r.log ?? '-'}|`).join('\n')}\n\nA command exit code does not prove adequate test assertions. Review records are agent attestations, not cryptographic proof.\n`,
+      'VERIFICATION.md': `${header}# Executed verification\n\n| Evidence | Check | Recorded result | Integrity | Snapshot | Log |\n|---|---|---|---|---|---|\n${s.runs.map(r => `|${r.id}|${r.checkId}|${r.status}|${r.integrity === true ? 'verified' : r.integrity === false ? 'INVALID: ' + esc(r.integrityReason) : r.log ? 'not checked' : 'no log'}|${r.snapshot?.slice(0, 12) ?? '-'}|${r.log ?? '-'}|`).join('\n')}\n\nA command exit code does not prove adequate test assertions. Review records are agent attestations, not cryptographic proof.\n`,
       'CONTINUATION.md': `${header}# Continuation\n\nRun ${s.runId}; mode ${s.mode}; status ${s.status}; stage ${s.stage}.\n\nResume with /far resume. Start with far status, then refresh inventory. Settle or recover abandoned leases before dispatch. Do not rerun unchanged completed audits.\n\n## Pending/running/blocked tasks\n${s.tasks.filter(t => !['done', 'deferred'].includes(t.status)).map(t => `- ${t.id}: ${t.status} — ${t.title}`).join('\n') || 'None recorded.'}\n\n## Unsatisfied gates\n${g.criteria.filter(c => c.status === 'FAIL').map(c => `- ${c.id}: ${JSON.stringify(c.detail)}`).join('\n') || 'None.'}\n`,
       'MODEL-USAGE.md': `${header}# Observed model execution\n\n${s.modelUsage.length ? '```json\n' + JSON.stringify(s.modelUsage, null, 2) + '\n```' : 'No native task usage metadata has been observed. No model switching, token count or cost saving is claimed.'}\n\nRequested routes are not evidence of executed models. Prices/costs are reported only when the host supplies them.\n`,
     };
@@ -598,6 +655,7 @@ export class FarEngine {
     return { version: VERSION, root: this.root, node: process.version, git: (await git(this.root, ['--version'])).trim(),
       initialized: !!s, lock: await fs.readFile(path.join(this.root, '.far/write.lock'), 'utf8').catch(e => e.code === 'ENOENT' ? null : String(e)),
       pendingCheckBatch: s?.checkBatch ?? null, runningLeases: s?.tasks.filter(t => t.status === 'running').map(t => ({ id: t.id, lease: t.lease, at: t.startedAt })) ?? [],
+      analysisTools: analysisCapabilities(readToolRegistry()), ponytailSkills: ponytailCapabilities(),
       liveOmpHostTest: 'not implied by this diagnostic', noUserTesting: true };
   }
   async repairLock() { return repairDeadLock(this.root); }

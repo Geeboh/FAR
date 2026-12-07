@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_POLICY, approve, decideEscalation, emptyBudget, envelope, normalizePolicy, proposal, reserve, settleReservation, consumeGrant } from '../src/policy.mjs';
+import { DEFAULT_POLICY, approve, decideEscalation, emptyBudget, envelope, envelopeWithin, normalizePolicy, proposal, reserve, settleReservation, consumeGrant, updateBudgetLimits } from '../src/policy.mjs';
 
 const baseline = envelope({ provider: 'fixture', model: 'base', effort: 'standard', maxCalls: 2, maxInputTokens: 100, maxOutputTokens: 50, maxWorkers: 1 });
 const requested = envelope({ provider: 'fixture', model: 'deep', effort: 'high', maxCalls: 1, maxInputTokens: 20, maxOutputTokens: 10, maxWorkers: 1 });
@@ -39,6 +39,11 @@ test('approval binds exact proposal and is one-use', () => {
   assert.throws(() => approve(p, { source: 'trusted-user', digest: 'wrong' }), /digest/i);
 });
 
+test('approval rejects denied and terminal proposals', () => {
+  const p = request();
+  for (const state of ['DENIED', 'SETTLED']) assert.throws(() => approve({ ...p, state }, { source: 'trusted-user', digest: p.digest }), /approval|awaiting|unavailable/i);
+});
+
 test('budget reservation conserves resources and rejects oversubscription', () => {
   const policy = normalizePolicy({ budgets: { run: { maxModelCalls: 1, maxInputTokens: 10, maxOutputTokens: 5 }, escalation: { maxConcurrentWorkers: 1 } } });
   const budget = emptyBudget(policy);
@@ -49,4 +54,44 @@ test('budget reservation conserves resources and rejects oversubscription', () =
   const settled = settleReservation(first.budget, 'reservation-1', { calls: 1, inputTokens: 8, outputTokens: 3 });
   assert.deepEqual(settled.budget.settled, { calls: 1, inputTokens: 8, outputTokens: 3, costMicro: 0 });
   assert.equal(settled.budget.reserved.calls, 0);
+});
+
+test('settlement rejects negative usage without changing balances', () => {
+  const policy = normalizePolicy({ budgets: { run: { maxModelCalls: 2 }, escalation: { maxConcurrentWorkers: 1 } } });
+  const first = reserve(emptyBudget(policy), { digest: 'negative', maxCalls: 1, maxInputTokens: 1, maxOutputTokens: 1, maxCostMicro: 0 }, 'negative');
+  assert.throws(() => settleReservation(first.budget, 'negative', { calls: -1 }), /actual.calls must be an integer/);
+  assert.equal(first.budget.settled.calls, 0);
+});
+
+test('finite cost caps reject over-limit and unknown reservations', () => {
+  const policy = normalizePolicy({ budgets: { run: { maxCostMicro: 1 }, escalation: { maxConcurrentWorkers: 1 } } });
+  const budget = emptyBudget(policy);
+  assert.throws(() => reserve(budget, { digest: 'over', maxCalls: 1, maxInputTokens: 1, maxOutputTokens: 1, maxCostMicro: 2 }, 'over'), /Budget exhausted for costMicro/);
+  assert.throws(() => reserve(budget, { digest: 'unknown', maxCalls: 1, maxInputTokens: 1, maxOutputTokens: 1 }, 'unknown'), /costMicro is required/);
+});
+
+test('reconciliation retains its hold until final settlement', () => {
+  const policy = normalizePolicy({ budgets: { run: { maxModelCalls: 2 }, escalation: { maxConcurrentWorkers: 1 } } });
+  const first = reserve(emptyBudget(policy), { digest: 'reconcile', maxCalls: 1, maxInputTokens: 1, maxOutputTokens: 1, maxCostMicro: 0 }, 'reconcile');
+  const uncertain = settleReservation(first.budget, 'reconcile', {}, 'RECONCILING');
+  assert.equal(uncertain.reservation.state, 'RECONCILING');
+  assert.equal(uncertain.budget.reserved.calls, 1);
+  assert.equal(uncertain.budget.concurrent.used, 1);
+  const settled = settleReservation(uncertain.budget, 'reconcile', { calls: 1, inputTokens: 1, outputTokens: 1, costMicro: 0 }, 'SETTLED');
+  assert.equal(settled.reservation.state, 'SETTLED');
+  assert.equal(settled.budget.reserved.calls, 0);
+  assert.equal(settled.budget.settled.calls, 1);
+  assert.equal(settled.budget.concurrent.used, 0);
+  assert.equal(settleReservation(settled.budget, 'reconcile', {}, 'SETTLED').replayed, true);
+  assert.throws(() => settleReservation(settled.budget, 'reconcile', { calls: 2 }, 'SETTLED'), /different usage|IDEMPOTENCY/);
+});
+
+test('envelope cost caps and active concurrency remain bounded', () => {
+  const approved = envelope({ provider: 'fixture', model: 'base', effort: 'standard', maxCalls: 2, maxInputTokens: 100, maxOutputTokens: 50, maxWorkers: 2, maxCostMicro: 10 });
+  assert.equal(envelopeWithin({ ...approved, maxCostMicro: 11 }, approved), false);
+  assert.equal(envelopeWithin({ ...approved, maxCostMicro: null }, approved), false);
+  const budget = emptyBudget(normalizePolicy({ budgets: { escalation: { maxConcurrentWorkers: 2 } } }));
+  budget.concurrent.used = 2;
+  budget.nativeConcurrent.used = 2;
+  assert.throws(() => updateBudgetLimits(budget, normalizePolicy({ budgets: { escalation: { maxConcurrentWorkers: 1 }, run: { maxModelCalls: null, maxInputTokens: null, maxOutputTokens: null, maxCostMicro: null }, }, execution: { maxWorkers: 1 } })), /concurrency|active usage/i);
 });

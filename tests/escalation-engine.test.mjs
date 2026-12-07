@@ -14,6 +14,15 @@ test('engine defaults new runs to shelve and rejects untrusted policy changes', 
   assert.equal((await engine.status()).options.policy.escalation.mode, 'ask');
 });
 
+test('configuration updates persisted budget limits', async t => {
+  const { engine } = await fixture(t);
+  await engine.start();
+  await engine.configure({ policy: { budgets: { run: { maxModelCalls: 1 } } } });
+  const status = await engine.status();
+  assert.equal(status.options.policy.budgets.run.maxModelCalls, 1);
+  assert.equal(status.budget.limits.calls, 1);
+});
+
 test('engine shelves upgrades when host enforcement is unavailable', async t => {
   const { engine } = await fixture(t);
   await engine.start();

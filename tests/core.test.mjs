@@ -35,6 +35,16 @@ test('symlinked state directory is refused', async t => {
   const { dir } = await fixture(t); await fs.mkdir(path.join(dir, 'elsewhere')); await fs.symlink('elsewhere', path.join(dir, '.far'));
   const engine = await FarEngine.open(dir); await assert.rejects(engine.start(), /symlink/);
 });
+
+test('damaged nested state is rejected at the persistence boundary', async t => {
+  const { engine, dir } = await fixture(t);
+  await engine.start();
+  const statePath = path.join(dir, '.far/state.json');
+  const state = JSON.parse(await fs.readFile(statePath, 'utf8'));
+  state.tasks = [{ id: 'broken', status: 'running', dependsOn: [], readPaths: [], writePaths: [], history: [] }];
+  await fs.writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`);
+  await assert.rejects((await FarEngine.open(dir)).state(), /Invalid|damaged|fencing/i);
+});
 test('source symlink is inventoried without following its target', async t => { const { dir, engine } = await fixture(t); await fs.symlink('/etc/passwd', path.join(dir, 'link')); await engine.start(); assert.equal((await engine.inventory()).files.find(f => f.path === 'link').kind, 'symlink'); });
 test('parallel state writers do not lose findings', async t => {
   const { engine } = await fixture(t); await engine.start();
@@ -49,6 +59,28 @@ test('a verified fix requires executed evidence, not a claim', async t => {
   const { engine } = await fixture(t); await engine.start(); const f = await engine.addFinding({ title: 'risk', paths: ['src/main.js'], evidence: 'line 1', impact: 'bounded', remediation: 'fix', severity: 'low' });
   await assert.rejects(engine.updateFinding({ id: f.id, status: 'verified', implementer: 'main', reason: 'looks good', evidenceIds: ['made-up'] }), /fresh passing/);
 });
+
+test('non-verified dispositions do not validate command evidence', async t => {
+  const { engine } = await fixture(t);
+  await engine.start();
+  const finding = await engine.addFinding({ title: 'Disposition', paths: ['src/main.js'], evidence: 'evidence', impact: 'impact', remediation: 'remediation', severity: 'low' });
+  engine.validatedEvidence = async () => { throw new Error('command evidence should not be read'); };
+  await engine.updateFinding({ id: finding.id, status: 'dismissed', reason: 'Not applicable' });
+  assert.equal((await engine.state()).findings[0].status, 'dismissed');
+});
+
+test('evidence validation does not mutate a frozen ledger view', async t => {
+  const { engine } = await fixture(t);
+  await ready(engine);
+  const state = await engine.state();
+  Object.freeze(state.runs);
+  for (const run of state.runs) Object.freeze(run);
+  Object.freeze(state);
+  const checked = await engine.validatedEvidence(state);
+  assert.notEqual(checked, state);
+  assert.equal(checked.runs[0].integrity, true);
+  assert.equal(state.runs[0].integrity, undefined);
+});
 test('same reviewer and implementer rejected', async t => { const { engine } = await fixture(t); await engine.start(); await assert.rejects(engine.addReview({ reviewer: 'same', implementer: 'same', verdict: 'approve', evidence: 'test', summary: 'test' }), /separate/); });
 test('finish fails on empty required verification contract', async t => { const { engine } = await fixture(t); await engine.start(); await reviewAll(engine); await assert.rejects(engine.finish(), /Cannot finish/); });
 test('audit mode completes without claiming release readiness', async t => { const { engine } = await fixture(t); await engine.start({ mode: 'audit' }); await reviewAll(engine); const out = await engine.finish(); assert.equal(out.readiness, 'NOT_ASSESSED'); });
@@ -58,6 +90,17 @@ test('plan mode completes with a sealed plan, without running product tests', as
 });
 test('full workflow produces READY only after all stages and review', async t => { const { engine } = await fixture(t); await ready(engine); assert.equal((await engine.finish()).readiness, 'READY'); assert.equal((await engine.status()).status, 'complete'); });
 test('full completion fails after source changes', async t => { const { engine, dir } = await fixture(t); await ready(engine); await fs.writeFile(path.join(dir, 'src/main.js'), '// change'); await assert.rejects(engine.finish(), /Cannot finish/); });
+
+test('completed runs are closed and reject new mutations', async t => {
+  const { engine } = await fixture(t);
+  await ready(engine);
+  await engine.finish();
+  const status = await engine.status();
+  assert.equal(status.lifecycle, 'closed');
+  await assert.rejects(engine.reopenTask('missing', 'late work'), /closed/i);
+  await assert.rejects(engine.changeMode('full', 'late mode'), /closed/i);
+  await assert.rejects(engine.configure({ parallel: 2 }), /closed/i);
+});
 test('missing mandatory result is not conditionally ready', async t => { const { engine } = await fixture(t); await engine.start(); await engine.addCheck(passCheck()); await engine.sealContract('Required'); assert.equal((await engine.gates()).readiness, 'NOT_READY'); });
 test('sealed check changes require an explicit rationale and reseal', async t => {
   const { engine } = await fixture(t); await engine.start(); await engine.addCheck(passCheck()); await engine.sealContract('Required');

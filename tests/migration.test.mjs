@@ -8,9 +8,13 @@ import { inspectMigration, migrate, restore } from '../src/migrations.mjs';
 test('schema-v1 migration dry run preserves bytes and restore is rehearsal-tested', async t => {
   const { engine, dir } = await fixture(t);
   await engine.start();
+  await engine.addTasks([{ id: 'legacy-running', title: 'legacy', instructions: 'legacy task', kind: 'audit', readPaths: ['src/main.js'] }]);
   const statePath = path.join(dir, '.far/state.json');
   const original = JSON.parse(await fs.readFile(statePath, 'utf8'));
   original.schemaVersion = 1;
+  original.tasks[0].status = 'running';
+  original.tasks[0].lease = 'legacy-lease';
+  delete original.tasks[0].fencingGeneration;
   delete original.lifecycle;
   delete original.outcome;
   delete original.pauseReason;
@@ -30,10 +34,14 @@ test('schema-v1 migration dry run preserves bytes and restore is rehearsal-teste
   assert.equal(await fs.readFile(statePath, 'utf8'), before);
   const applied = await migrate(dir, { dryRun: false });
   assert.equal(applied.status, 'applied');
-  assert.equal(JSON.parse(await fs.readFile(statePath, 'utf8')).schemaVersion, 2);
+  const migrated = JSON.parse(await fs.readFile(statePath, 'utf8'));
+  assert.equal(migrated.schemaVersion, 2);
+  assert.equal(migrated.tasks[0].fencingGeneration, 0);
   const restored = await restore(dir, applied.backup);
   assert.equal(restored.status, 'restored');
   assert.equal(JSON.parse(await fs.readFile(statePath, 'utf8')).schemaVersion, 1);
+
+  await assert.rejects(restore(dir, '../outside.json'), /backup|path|relative/i);
   const repeated = await migrate(dir, { dryRun: false });
   assert.equal(repeated.status, 'applied');
 });
