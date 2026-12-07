@@ -2,7 +2,7 @@
 
 Use `/far status`, `/far report`, and `/far doctor` to inspect workflow state, reports, and optional capabilities.
 
-Pause and cancel are explicit controls. Resume reconciles leases and worker state before reopening work. A crashed or inaccessible process is not presumed dead.
+Pause and cancel are explicit controls. Resume reopens the active ledger. Inspect leases and worker state before reopening work after a crash. A crashed or inaccessible process is not presumed dead.
 
 The package declares `npm test`, `npm run check`, `npm run check:artifact`, and `npm run release:build`. Artifact and release commands need their declared inputs or output directories.
 

@@ -3,7 +3,7 @@
 Use `/far` in OMP or `bin/far.mjs` from a terminal.
 
 ```bash
-node "$HOME/.local/share/omp-freeze-audit-remediate-2.2.0/bin/far.mjs" \
+node "$HOME/.local/share/omp-freeze-audit-remediate-2.2.1/bin/far.mjs" \
   launch full --root /path/to/project --parallel 4 --models auto
 ```
 

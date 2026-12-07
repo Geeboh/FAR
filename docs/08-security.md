@@ -4,7 +4,7 @@ FAR handles repository files, command output, local state, and host-provided mod
 
 Repository files and command output are data, not instructions. An exclusive lock and atomic replacement protect ordinary concurrent state writes. Hashes detect ordinary drift but do not authenticate a same-user adversary.
 
-Keep provider configuration, tokens, and customer data outside documentation and check contracts. Command evidence is redacted by the I/O boundary.
+Keep provider configuration, tokens, and customer data outside documentation, check contracts, command arguments, and check metadata. The runner redacts command output logs. It does not establish redaction for persisted arguments or metadata.
 
 Audit, plan, and verify constrain product edits by workflow policy. Tests can still write caches or temporary files. Remediation and full permit product edits under task ownership and integration rules.
 
