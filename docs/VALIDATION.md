@@ -18,7 +18,7 @@ Validation date: **7 December 2026**. Environment: Linux x86_64, Node.js **24.23
 
 ## Important checks exercised
 
-The suite covers legacy evidence without runtime identity, current-log tampering and deletion, schema-v1 running-task migration, budget cost and concurrency limits, concurrent ledger writes, optional capability discovery, Ponytail routing, installer safety, and the complete existing FAR behavior set.
+The suite covers legacy evidence without runtime identity, current-log tampering and deletion, schema-v1 running-task migration, budget reservation cost and concurrency limits, concurrent ledger writes, optional capability discovery, Ponytail routing, installer safety, and the complete existing FAR behavior set. Over-limit settlement remains unresolved and is not a release qualification.
 
 The benchmark stores raw samples and derived metrics in `local://far-ledger-benchmark-results.json`. The retention decisions are in `local://far-ledger-optimization-decision.md`. These artifacts are measurement records, not product ledger evidence.
 
