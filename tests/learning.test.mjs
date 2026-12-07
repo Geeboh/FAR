@@ -15,6 +15,19 @@ test('learning is disabled by default and cannot block a run', async t => {
   const routed = await invoke(engine, 'far', { action: 'learning', learningAction: 'status' });
   assert.equal(routed.enabled, false);
 });
+test('learning status reads counts without rewriting state', async t => {
+  const { engine, dir } = await fixture(t);
+  await engine.start();
+  const statePath = path.join(dir, '.far/state.json');
+  const before = await fs.readFile(statePath);
+  const status = await engine.learning('status');
+  const after = await fs.readFile(statePath);
+  assert.deepEqual(after, before);
+  assert.equal(status.enabled, false);
+  assert.equal(status.observations, 0);
+  assert.equal(status.lessons, 0);
+  assert.equal(status.rootCauses, 0);
+});
 test('learning rejects unknown finding references and preserves control actions', async t => {
   const { engine } = await fixture(t);
   await engine.start();

@@ -126,9 +126,13 @@ export class FarEngine {
     throw new Error(`Unknown migration action ${action}`);
   }
   async learning(action = 'status', input = {}) {
+    if (action === 'status') {
+      const s = await this.state();
+      const learning = createLearningState(s.learning);
+      return { ...learning, observations: learning.observations.length, lessons: learning.lessons.length, rootCauses: learning.rootCauses.length };
+    }
     return mutate(this.root, s => {
       s.learning = createLearningState(s.learning);
-      if (action === 'status') return { ...s.learning, observations: s.learning.observations.length, lessons: s.learning.lessons.length, rootCauses: s.learning.rootCauses.length };
       if (action === 'configure') {
         s.learning = createLearningState({ ...s.learning, enabled: input.enabled === true, localOnly: true });
         event(s, 'learning-configured', { enabled: s.learning.enabled });

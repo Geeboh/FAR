@@ -37,7 +37,7 @@ function toolCandidates(registry, matcher) {
     if (!item) continue;
     const names = strings([item.name, item.mcpServerName, item.mcpToolName]);
     if (!names.some(name => matcher.test(name))) continue;
-    const target = MAINTENANCE.test(item.name) ? maintenance : selected;
+    const target = names.some(name => MAINTENANCE.test(name)) ? maintenance : selected;
     if (!target.has(item.name)) target.set(item.name, item);
   }
   return { selected: [...selected.values()].sort((a, b) => a.name.localeCompare(b.name)), maintenance: [...maintenance.values()].sort((a, b) => a.name.localeCompare(b.name)) };

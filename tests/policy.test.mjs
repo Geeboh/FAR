@@ -69,6 +69,18 @@ test('finite cost caps reject over-limit and unknown reservations', () => {
   assert.throws(() => reserve(budget, { digest: 'over', maxCalls: 1, maxInputTokens: 1, maxOutputTokens: 1, maxCostMicro: 2 }, 'over'), /Budget exhausted for costMicro/);
   assert.throws(() => reserve(budget, { digest: 'unknown', maxCalls: 1, maxInputTokens: 1, maxOutputTokens: 1 }, 'unknown'), /costMicro is required/);
 });
+test('cost limits use known reconciliation usage and reject unknown cost', () => {
+  const uncapped = normalizePolicy({ budgets: { run: { maxCostMicro: null } } });
+  const capped = normalizePolicy({ budgets: { run: { maxCostMicro: 2 } } });
+  const reserveUnknown = key => reserve(emptyBudget(uncapped), { digest: key, maxCalls: 1, maxInputTokens: 1, maxOutputTokens: 1, maxCostMicro: null }, key).budget;
+  const known = settleReservation(reserveUnknown('known'), 'known', { costMicro: 2 }, 'RECONCILING').budget;
+  const updated = updateBudgetLimits(known, capped);
+  assert.equal(updated.reserved.costMicro, 0);
+  assert.equal(updated.settled.costMicro, 0);
+  assert.throws(() => updateBudgetLimits(known, normalizePolicy({ budgets: { run: { maxCostMicro: 1 } } })), /settled or reserved costMicro/);
+  assert.equal(settleReservation(updated, 'known', {}, 'SETTLED').replayed, false);
+  assert.throws(() => updateBudgetLimits(settleReservation(reserveUnknown('unknown'), 'unknown', {}, 'RECONCILING').budget, capped), /known reservation estimates/);
+});
 
 test('reconciliation retains its hold until final settlement', () => {
   const policy = normalizePolicy({ budgets: { run: { maxModelCalls: 2 }, escalation: { maxConcurrentWorkers: 1 } } });

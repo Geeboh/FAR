@@ -6,13 +6,13 @@ Validation date: **25 November 2026**. Environment: Linux x86_64, Node.js **24.2
 
 | Validation surface | Result | Evidence and limits |
 |---|---|---|
-| Behavioral suite | **PASS** | `npm test`; 139 passed, 0 failed, 0 skipped |
+| Behavioral suite | **PASS** | `npm test`; 148 passed, 0 failed, 0 skipped |
 | Development package checks | **PASS** | `npm run check`; package discovery and syntax checks reported zero problems |
 | Ledger measurements | **PASS** | Paired 100, 1,000 and 10,000-record runs retained selective evidence validation and no-op writes under the documented decision rule |
 | Optional capability discovery | **PASS** | Mock-host tests cover Tree-sitter/CodeGraph candidates, unknown registries, malformed entries and Ponytail alias/hidden-skill routing |
 | CodeGraph smoke | **PASS** | Bounded `validatedEvidence` exploration returned the current source location and callers; index freshness remains unproven |
 | Tree-sitter execution | **NOT RUN** | No executable parser provider ran successfully; FAR falls back to current-source reading and LSP |
-| Release artifact build and installer validation | **PENDING** | Run the builder and `scripts/validate-release.mjs` from the final committed release candidate before publication |
+| Release artifact build and installer validation | **PASS** | `python3 scripts/build-release.py` and `node scripts/validate-release.mjs`; 15 installer checks passed |
 | Live OMP extension/provider smoke | **NOT RUN** | Local tests and mock host checks do not prove a live host or provider session |
 | Bun and non-Linux behavior | **NOT RUN** | Bun and non-Linux qualification remain outside this run |
 

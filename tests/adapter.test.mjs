@@ -13,6 +13,7 @@ test('doctor reports optional structural tools without probing execution', async
     { name: 'mcp__tree_sitter_query', sourceInfo: { source: 'mcp' }, mcpServerName: 'tree-sitter', mcpToolName: 'query', mcpReadOnlyHint: true },
     { name: 'ast_edit', sourceInfo: { source: 'native' } },
     { name: 'codegraph_explore', sourceInfo: { source: 'mcp' } },
+    { name: 'mcp__codegraph', sourceInfo: { source: 'mcp' }, mcpServerName: 'codegraph', mcpToolName: 'sync' },
     { name: 'codegraph_sync', sourceInfo: { source: 'mcp' } },
   ];
   h.pi.getActiveTools = () => ['mcp__tree_sitter_query', 'codegraph_explore'];
@@ -20,7 +21,7 @@ test('doctor reports optional structural tools without probing execution', async
   assert.equal(doctor.host.analysisTools.treeSitter.status, 'registered');
   assert.deepEqual(doctor.host.analysisTools.treeSitter.tools.map(tool => tool.name), ['mcp__tree_sitter_query']);
   assert.deepEqual(doctor.host.analysisTools.codeGraph.tools.map(tool => tool.name), ['codegraph_explore']);
-  assert.deepEqual(doctor.host.analysisTools.maintenanceTools.map(tool => tool.name), ['codegraph_sync']);
+  assert.deepEqual(doctor.host.analysisTools.maintenanceTools.map(tool => tool.name), ['codegraph_sync', 'mcp__codegraph']);
   assert.equal(doctor.host.analysisTools.execution, 'not-probed');
   assert.equal(doctor.analysisTools.registry, 'unknown');
 });

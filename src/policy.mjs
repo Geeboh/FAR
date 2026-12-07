@@ -142,9 +142,17 @@ export function updateBudgetLimits(budget, policy) {
   next.limits = { calls: limits.maxModelCalls, inputTokens: limits.maxInputTokens, outputTokens: limits.maxOutputTokens, costMicro: limits.maxCostMicro };
   for (const key of USAGE_KEYS) {
     const limit = next.limits[key];
-    requireThat(limit === null || resourceTotal(next, key) <= limit, `Configured budget is below settled or reserved ${key}`, 'BUDGET_EXHAUSTED');
+    requireThat(limit === null || key === 'costMicro' || resourceTotal(next, key) <= limit, `Configured budget is below settled or reserved ${key}`, 'BUDGET_EXHAUSTED');
   }
-  if (next.limits.costMicro !== null) requireThat(next.reservations.every(item => item.usage.costMicro !== null), 'Configured cost budget needs known reservation estimates', 'BUDGET_EXHAUSTED');
+  if (next.limits.costMicro !== null) {
+    let costTotal = resourceTotal(next, 'costMicro');
+    for (const item of next.reservations) {
+      const actual = item.actual?.costMicro;
+      requireThat(item.usage.costMicro !== null || actual != null, 'Configured cost budget needs known reservation estimates', 'BUDGET_EXHAUSTED');
+      if (item.state === 'RECONCILING' && actual != null) costTotal += actual - (item.usage.costMicro ?? 0);
+    }
+    requireThat(costTotal <= next.limits.costMicro, 'Configured budget is below settled or reserved costMicro', 'BUDGET_EXHAUSTED');
+  }
   next.concurrent.limit = p.budgets.escalation.maxConcurrentWorkers;
   requireThat(next.concurrent.used <= next.concurrent.limit, 'Configured escalation concurrency is below active usage', 'BUDGET_EXHAUSTED');
   next.nativeConcurrent ??= { limit: p.execution.maxWorkers, used: 0 };

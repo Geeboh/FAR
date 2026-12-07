@@ -13,8 +13,6 @@ Ledger and capability release.
 
 Stable M7/M8 increment.
 
-Stable M7/M8 release.
-
 - Disabled-by-default compact local observations and sanitized versioned exports.
 - Evidence-backed advisory lessons, bounded root-cause groups and structural-assessment tasks.
 - Explicit unavailable NOESIS boundary with no upload or service dependency.
