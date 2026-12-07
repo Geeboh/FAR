@@ -116,6 +116,59 @@ export async function migrateState(value, root) {
     plan: { revision: 0, entries: [] },
   };
 }
+const TASK_STATUSES = new Set(['pending', 'running', 'done', 'blocked', 'deferred', 'shelved', 'denied', 'cancelled']);
+const FINDING_STATUSES = new Set(['open', 'in_progress', 'fixed', 'verified', 'blocked', 'deferred', 'dismissed']);
+const RUN_STATUSES = new Set(['PASS', 'FAIL', 'TIMEOUT', 'CANCELLED', 'CHANGED_DURING_RUN', 'ERROR']);
+const RESERVATION_STATES = new Set(['RESERVED', 'RECONCILING', 'SETTLED']);
+const RESOURCE_KEYS = ['calls', 'inputTokens', 'outputTokens', 'costMicro'];
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+function validateState(s, root) {
+  const requireObject = (value, label) => requireThat(isObject(value), `Invalid ${label}`, 'STATE_INVALID');
+  const requireArray = (value, label) => requireThat(Array.isArray(value), `Invalid ${label}`, 'STATE_INVALID');
+  const requireText = (value, label) => requireThat(typeof value === 'string' && value.length > 0, `Invalid ${label}`, 'STATE_INVALID');
+  const requireInteger = (value, label) => requireThat(Number.isSafeInteger(value) && value >= 0, `Invalid ${label}`, 'STATE_INVALID');
+  requireThat(s.root === root && (s.schemaVersion === 1 || s.schemaVersion === 2), 'Unsupported, relocated or damaged FAR state', 'STATE_INVALID');
+  for (const [key, values] of [['tasks', s.tasks], ['findings', s.findings], ['runs', s.runs], ['checks', s.checks], ['reviews', s.reviews]]) requireArray(values, key);
+  const unique = (values, key, label) => {
+    const ids = new Set();
+    for (const value of values) { requireText(value[key], `${label} id`); requireThat(!ids.has(value[key]), `Duplicate ${label} id`, 'STATE_INVALID'); ids.add(value[key]); }
+    return ids;
+  };
+  const taskIds = unique(s.tasks, 'id', 'task'), findingIds = unique(s.findings, 'id', 'finding');
+  unique(s.checks, 'id', 'check'); unique(s.reviews, 'id', 'review'); unique(s.runs, 'id', 'run');
+  for (const task of s.tasks) {
+    requireThat(TASK_STATUSES.has(task.status), 'Invalid task status', 'STATE_INVALID');
+    requireArray(task.dependsOn, 'task dependencies'); requireArray(task.readPaths, 'task read paths'); requireArray(task.writePaths, 'task write paths'); requireArray(task.history, 'task history');
+    for (const dependency of task.dependsOn) requireThat(taskIds.has(dependency), 'Unknown task dependency', 'STATE_INVALID');
+    if (task.status === 'running') { requireText(task.lease, 'running task lease'); requireInteger(task.fencingGeneration, 'task fencing generation'); }
+  }
+  for (const finding of s.findings) {
+    requireThat(FINDING_STATUSES.has(finding.status), 'Invalid finding status', 'STATE_INVALID');
+    requireThat(['critical', 'high', 'medium', 'low'].includes(finding.severity), 'Invalid finding severity', 'STATE_INVALID');
+    requireArray(finding.paths, 'finding paths'); requireArray(finding.history, 'finding history');
+    if (finding.planCoverage?.taskIds) for (const id of finding.planCoverage.taskIds) requireThat(taskIds.has(id), 'Unknown finding task coverage', 'STATE_INVALID');
+    if (finding.planCoverage?.findingId) requireThat(findingIds.has(finding.planCoverage.findingId), 'Unknown finding coverage link', 'STATE_INVALID');
+  }
+  for (const check of s.checks) { requireArray(check.argv, 'check argv'); requireText(check.specHash, 'check spec hash'); requireText(check.cwd, 'check cwd'); }
+  for (const run of s.runs) { requireText(run.checkId, 'run check id'); requireText(run.specHash, 'run spec hash'); requireThat(RUN_STATUSES.has(run.status), 'Invalid run status', 'STATE_INVALID'); }
+  for (const review of s.reviews) { requireThat(['batch', 'final'].includes(review.scope), 'Invalid review scope', 'STATE_INVALID'); requireThat(['approve', 'changes_required'].includes(review.verdict), 'Invalid review verdict', 'STATE_INVALID'); }
+  if (s.schemaVersion === 2) {
+    requireThat(['active', 'paused', 'blocked', 'complete'].includes(s.status), 'Invalid run status', 'STATE_INVALID');
+    requireThat(['feature-freeze', 'code-freeze', 'release-candidate'].includes(s.stage), 'Invalid run stage', 'STATE_INVALID');
+    requireObject(s.options, 'run options'); requireObject(s.options.policy, 'run policy'); requireObject(s.budget, 'budget');
+    for (const section of ['limits', 'settled', 'reserved']) { requireObject(s.budget[section], `budget ${section}`); for (const key of RESOURCE_KEYS) { const value = s.budget[section][key]; requireThat(section === 'limits' ? value === null || Number.isSafeInteger(value) && value >= 0 : Number.isSafeInteger(value) && value >= 0, `Invalid budget ${section}.${key}`, 'STATE_INVALID'); } }
+    for (const slots of ['concurrent', 'nativeConcurrent']) if (s.budget[slots]) { requireInteger(s.budget[slots].limit, `budget ${slots} limit`); requireInteger(s.budget[slots].used, `budget ${slots} used`); requireThat(s.budget[slots].used <= s.budget[slots].limit, `Invalid budget ${slots} usage`, 'STATE_INVALID'); }
+    requireArray(s.budget.reservations, 'budget reservations');
+    const reservationKeys = new Set();
+    for (const reservation of s.budget.reservations) { requireText(reservation.key, 'reservation key'); requireThat(!reservationKeys.has(reservation.key), 'Duplicate reservation key', 'STATE_INVALID'); reservationKeys.add(reservation.key); requireThat(RESERVATION_STATES.has(reservation.state), 'Invalid reservation state', 'STATE_INVALID'); requireObject(reservation.usage, 'reservation usage'); for (const key of RESOURCE_KEYS) requireThat(reservation.usage[key] === null || Number.isSafeInteger(reservation.usage[key]) && reservation.usage[key] >= 0, `Invalid reservation usage ${key}`, 'STATE_INVALID'); }
+    requireArray(s.escalationRequests, 'escalation requests'); requireArray(s.approvalGrants, 'approval grants'); requireArray(s.modelUsage, 'model usage'); requireArray(s.events, 'events');
+    if (s.lifecycle !== undefined) requireThat(['active', 'paused', 'closed'].includes(s.lifecycle), 'Invalid run lifecycle', 'STATE_INVALID');
+  }
+  return s;
+}
+
+export { validateState };
+
 export async function readState(root, required = true) {
   await noSymlinks(root, `${STATE_DIR}/state.json`);
   try {
@@ -123,6 +176,7 @@ export async function readState(root, required = true) {
     requireThat((s.schemaVersion === 1 || s.schemaVersion === 2) && Array.isArray(s.tasks) && Array.isArray(s.findings) && Array.isArray(s.runs) && s.root === root, 'Unsupported, relocated or damaged FAR state; preserve it and inspect before recovery', 'STATE_INVALID');
     if (s.schemaVersion === 1) s = await migrateState(s, root);
     requireThat(['audit', 'plan', 'remediate', 'verify', 'full'].includes(s.mode) && ['active', 'paused', 'blocked', 'complete'].includes(s.status) && ['feature-freeze', 'code-freeze', 'release-candidate'].includes(s.stage) && Number.isInteger(s.revision) && s.options && Number.isInteger(s.options.parallel) && s.options.parallel >= 1 && s.options.parallel <= 32 && ['auto', 'current'].includes(s.options.modelMode) && s.coverage && s.contract && Array.isArray(s.checks) && Array.isArray(s.reviews), 'Invalid FAR ledger fields; preserve state and investigate', 'STATE_INVALID');
+    validateState(s, root);
     return s;
   } catch (e) { if (e.code === 'ENOENT' && !required) return null; throw e; }
 }
@@ -166,10 +220,13 @@ export async function repairDeadLock(root) {
   await fs.unlink(lock);
   return { recovered: true, owner };
 }
+const UNCHANGED = Symbol('far.unchanged');
+export function unchanged(value) { return { [UNCHANGED]: value }; }
 export async function mutate(root, fn) {
   return withLock(root, async () => {
     const s = await readState(root);
     const result = await fn(s);
+    if (result && Object.prototype.hasOwnProperty.call(result, UNCHANGED)) return result[UNCHANGED];
     s.revision += 1; s.updatedAt = now();
     await atomicWrite(root, `${STATE_DIR}/state.json`, s);
     return result;

@@ -40,13 +40,17 @@ export function childEnvironment() {
   delete env.NODE_TEST_CONTEXT;
   return env;
 }
-export async function runProcess(argv, { cwd, timeoutMs, signal, limitBytes = 1024 * 1024 } = {}) {
+export function executionEnvironmentIdentity(env = childEnvironment()) {
+  const record = { node: process.version, platform: process.platform, arch: process.arch, release: os.release(), removedHarnessVariables: ['NODE_TEST_CONTEXT'], selected: Object.fromEntries(['CI', 'NODE_ENV', 'TZ', 'LANG', 'PYTHONHASHSEED'].map(k => [k, env[k] ?? null])) };
+  return { ...record, identity: hash(record) };
+}
+export async function runProcess(argv, { cwd, timeoutMs, signal, limitBytes = 1024 * 1024, env = childEnvironment() } = {}) {
   requireThat(cwd && timeoutMs > 0, 'Runner requires cwd and timeout');
   if (signal?.aborted) return { exitCode: null, signal: null, cancelled: true, timedOut: false, output: '', truncated: false, durationMs: 0 };
   return new Promise((resolve) => {
     const start = Date.now(); let kept = 0, truncated = false, timedOut = false, cancelled = false, error, chunks = [];
     const effectiveArgv = process.versions.bun && argv[0] === process.execPath && argv[1] === '--test' ? [argv[0], 'test', ...argv.slice(2)] : argv;
-    const child = spawn(effectiveArgv[0], effectiveArgv.slice(1), { cwd, shell: false, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: childEnvironment() });
+    const child = spawn(effectiveArgv[0], effectiveArgv.slice(1), { cwd, shell: false, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env });
     let killTimer;
     const kill = (sig) => {
       try { if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, sig); else child.kill(sig); } catch (e) { if (e.code !== 'ESRCH') error ??= e.message; }
@@ -73,7 +77,8 @@ export async function executeCheck(root, spec, signal, scope) {
   const cwd = path.join(root, spec.cwd);
   requireThat((await fs.stat(cwd)).isDirectory(), 'Check cwd is not a directory');
   const before = await snapshot(root, 50000, scope);
-  const startedAt = now(), result = await runProcess(spec.argv, { cwd, timeoutMs: spec.timeoutMs, signal });
+  const childEnv = childEnvironment(), environment = executionEnvironmentIdentity(childEnv);
+  const startedAt = now(), result = await runProcess(spec.argv, { cwd, timeoutMs: spec.timeoutMs, signal, env: childEnv });
   const after = await snapshot(root, 50000, scope);
   const id = `E-${randomUUID()}`;
   const log = `.far/evidence/${id}.log`;
@@ -82,7 +87,6 @@ export async function executeCheck(root, spec, signal, scope) {
   const { output, ...recorded } = result;
   return { id, checkId: spec.id, specHash: spec.specHash, contextKey: spec.contextKey ?? 'default', argv: spec.argv, cwd: spec.cwd, startedAt, finishedAt: now(),
     snapshot: before.digest, afterSnapshot: after.digest, inputManifestHash: before.digest, scopeFingerprint: before.digest, status, ...recorded, log, logHash: hash(output),
-    environment: { node: process.version, platform: process.platform, arch: process.arch, release: os.release(),
-      removedHarnessVariables: ['NODE_TEST_CONTEXT'], selected: Object.fromEntries(['CI', 'NODE_ENV', 'TZ', 'LANG', 'PYTHONHASHSEED'].map(k => [k, childEnvironment()[k] ?? null])) },
+    environment,
     provenance: 'locally-executed-command', assertion: 'Exit status is recorded; test adequacy and semantic correctness require review.' };
 }

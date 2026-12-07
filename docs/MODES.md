@@ -14,7 +14,7 @@ After linking the package, the interactive alternative is:
 
 ```bash
 cd /path/to/project
-omp --config "$HOME/.local/share/omp-freeze-audit-remediate-1.0.0/configs/parallel-safe.yml" --no-prewalk --yolo
+omp --config "$HOME/.local/share/omp-freeze-audit-remediate-2.0.0-rc.2/configs/parallel-safe.yml" --no-prewalk --yolo
 ```
 
 ```text

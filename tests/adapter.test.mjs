@@ -1,9 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import plugin from '../src/index.js';
+import plugin, { hostDoctor } from '../src/index.js';
 import { fixture, mockHost } from './helpers.mjs';
+import { analysisCapabilities, ponytailCapabilities, readToolRegistry } from '../src/capabilities.mjs';
 import { parseCommand } from '../src/workflow.mjs';
 import { parseArgs, launchArgs } from '../bin/far.mjs';
+
+test('doctor reports optional structural tools without probing execution', async t => {
+  const { dir, engine } = await fixture(t);
+  const h = mockHost(dir);
+  h.pi.getAllTools = () => [
+    { name: 'mcp__tree_sitter_query', sourceInfo: { source: 'mcp' }, mcpServerName: 'tree-sitter', mcpToolName: 'query', mcpReadOnlyHint: true },
+    { name: 'ast_edit', sourceInfo: { source: 'native' } },
+    { name: 'codegraph_explore', sourceInfo: { source: 'mcp' } },
+    { name: 'codegraph_sync', sourceInfo: { source: 'mcp' } },
+  ];
+  h.pi.getActiveTools = () => ['mcp__tree_sitter_query', 'codegraph_explore'];
+  const doctor = await hostDoctor(h.pi, h.ctx, engine);
+  assert.equal(doctor.host.analysisTools.treeSitter.status, 'registered');
+  assert.deepEqual(doctor.host.analysisTools.treeSitter.tools.map(tool => tool.name), ['mcp__tree_sitter_query']);
+  assert.deepEqual(doctor.host.analysisTools.codeGraph.tools.map(tool => tool.name), ['codegraph_explore']);
+  assert.deepEqual(doctor.host.analysisTools.maintenanceTools.map(tool => tool.name), ['codegraph_sync']);
+  assert.equal(doctor.host.analysisTools.execution, 'not-probed');
+  assert.equal(doctor.analysisTools.registry, 'unknown');
+});
+
+test('Ponytail discovery respects aliases, ambiguity and hidden skills', () => {
+  const installed = ponytailCapabilities({ skills: [
+    ...['ponytail', 'ponytail-audit', 'ponytail-review', 'ponytail-debt', 'ponytail-help', 'ponytail-gain'].map(name => ({ name, source: 'test' })),
+  ] });
+  assert.equal(installed.registry, 'observed');
+  assert.equal(installed.loaded, 'not-probed');
+  assert(installed.skills.every(skill => skill.status === 'available' && skill.selected === skill.role));
+  assert.equal(ponytailCapabilities({ skills: [{ name: 'vendor/ponytail-review' }] }).skills.find(skill => skill.role === 'ponytail-review').selected, 'vendor/ponytail-review');
+  assert.equal(ponytailCapabilities({ skills: [{ name: 'one/ponytail-review' }, { name: 'two/ponytail-review' }] }).skills.find(skill => skill.role === 'ponytail-review').status, 'ambiguous');
+  const hidden = ponytailCapabilities({ skills: [{ name: 'ponytail-review', hide: true }, { name: 'vendor/ponytail-review' }] }).skills.find(skill => skill.role === 'ponytail-review');
+  assert.equal(hidden.status, 'manual-only');
+  assert.equal(hidden.selected, null);
+});
+
+test('capability discovery distinguishes unknown from observed absence', () => {
+  assert.equal(analysisCapabilities(readToolRegistry()).registry, 'unknown');
+  assert.equal(analysisCapabilities({ tools: [], activeTools: [], registry: 'observed', activeRegistry: 'observed' }).treeSitter.status, 'not-observed');
+  assert.equal(ponytailCapabilities({}).skills[0].status, 'unknown');
+  assert.equal(ponytailCapabilities({ skills: [] }).skills[0].status, 'not-observed');
+});
 test('manifest adapter registers eight discoverable tools and /far', async t => { const { dir } = await fixture(t); const h = mockHost(dir); plugin(h.pi); assert.equal(h.tools.size, 8); assert(h.commands.has('far')); assert.equal(h.tools.get('far').loadMode, 'essential'); for (const d of h.tools.values()) { assert(d.description.length > 80); assert(d.parameters); assert.equal(d.hidden, false); } });
 test('session notice advertises command, skill and entry tool', async t => { const { dir } = await fixture(t); const h = mockHost(dir); plugin(h.pi); await h.emit('session_start'); assert.match(h.notifications[0].m, /freeze-audit-remediate/); });
 test('full slash command enters native goal, initializes and sends an agent-attributed prompt', async t => { const { dir, engine } = await fixture(t); const h = mockHost(dir); plugin(h.pi); await h.commands.get('far').handler('full --parallel 3 --models current', h.ctx); assert.equal(h.state.goal.status, 'active'); assert.equal((await engine.status()).options.parallel, 3); const sent = h.sent.find(s => s.prompt); assert(sent); assert.equal(sent.options.attribution, 'agent'); });

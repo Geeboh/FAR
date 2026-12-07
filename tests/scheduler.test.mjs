@@ -5,6 +5,19 @@ import { conflicts, makeTask, tier, agentFor } from '../src/scheduler.mjs';
 const job = (title, extra = {}) => ({ title, instructions: 'Inspect assigned code and return evidence', kind: 'audit', readPaths: [`src/${title}`], ...extra });
 test('independent audits are leased in parallel', async t => { const { engine } = await fixture(t); await engine.start({ parallel: 4 }); await engine.addTasks([job('a'), job('b'), job('c')]); const w = await engine.wave({ claim: true }); assert.equal(w.tasks.length, 3); assert.equal(new Set(w.tasks.map(t => t.lease)).size, 3); });
 test('concurrency limit includes already-running leases', async t => { const { engine } = await fixture(t); await engine.start({ parallel: 2 }); await engine.addTasks([job('a'), job('b'), job('c')]); assert.equal((await engine.wave({ claim: true })).tasks.length, 2); assert.equal((await engine.wave({ claim: true })).tasks.length, 0); });
+
+test('native claims reserve and settle run budget', async t => {
+  const { engine } = await fixture(t);
+  await engine.start({ policy: { execution: { maxInputTokensPerCall: 1, maxOutputTokensPerCall: 1 }, budgets: { run: { maxModelCalls: 1, maxInputTokens: 1, maxOutputTokens: 1 }, escalation: { maxConcurrentWorkers: 1 } } } });
+  await engine.addTasks([job('budget-a'), job('budget-b')]);
+  const wave = await engine.wave({ claim: true });
+  assert.equal(wave.tasks.length, 1);
+  assert.equal((await engine.state()).budget.reserved.calls, 1);
+  await engine.settle({ id: wave.tasks[0].id, lease: wave.tasks[0].lease, outcome: 'done', summary: 'Budgeted task complete' });
+  const state = await engine.state();
+  assert.equal(state.budget.settled.calls, 1);
+  await assert.rejects(engine.wave({ claim: true }), /Budget exhausted/);
+});
 test('dependencies wait for prerequisite completion', async t => {
   const { engine } = await fixture(t); await engine.start(); await engine.addTasks([job('a', { id: 'A' }), job('b', { id: 'B', dependsOn: ['A'] })]);
   const w = await engine.wave({ claim: true }); assert.deepEqual(w.tasks.map(x => x.id), ['A']);

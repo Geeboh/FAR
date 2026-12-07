@@ -5,7 +5,7 @@ Run launch commands in an interactive terminal. Replace `/path/to/project` with 
 ## Full freeze with parallel workers
 
 ```bash
-FAR="$HOME/.local/share/omp-freeze-audit-remediate-1.0.0"
+FAR="$HOME/.local/share/omp-freeze-audit-remediate-2.0.0-rc.2"
 node "$FAR/bin/far.mjs" launch full --root /path/to/project --parallel 4 --models auto
 ```
 

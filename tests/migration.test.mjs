@@ -34,6 +34,8 @@ test('schema-v1 migration dry run preserves bytes and restore is rehearsal-teste
   const restored = await restore(dir, applied.backup);
   assert.equal(restored.status, 'restored');
   assert.equal(JSON.parse(await fs.readFile(statePath, 'utf8')).schemaVersion, 1);
+
+  await assert.rejects(restore(dir, '../outside.json'), /backup|path|relative/i);
   const repeated = await migrate(dir, { dryRun: false });
   assert.equal(repeated.status, 'applied');
 });

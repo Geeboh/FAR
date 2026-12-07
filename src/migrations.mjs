@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { atomicWrite, hash, migrateState, noSymlinks, requireThat, withLock } from './io.mjs';
+import { atomicWrite, hash, migrateState, noSymlinks, relative, requireThat, validateState, withLock } from './io.mjs';
 
 async function rawState(root) {
   await noSymlinks(root, '.far/state.json');
@@ -37,12 +37,16 @@ export async function migrate(root, { dryRun = true } = {}) {
 export async function restore(root, backup) {
   return withLock(root, async () => {
     const current = await rawState(root);
-    const backupRaw = await fs.readFile(path.join(root, backup), 'utf8');
+    const safeBackup = relative(backup);
+    requireThat(safeBackup.startsWith('.far/backups/'), 'Restore backup must be inside .far/backups', 'RESTORE_PATH');
+    await noSymlinks(root, safeBackup, false);
+    const backupRaw = await fs.readFile(path.join(root, safeBackup), 'utf8');
     const value = JSON.parse(backupRaw);
+    validateState(value, root);
     requireThat(value.schemaVersion === 1 && value.root === root, 'Restore requires a version-matched schema-v1 backup', 'RESTORE_INVALID');
     const preserved = `.far/backups/post-restore-${hash(current)}.json`;
     await atomicWrite(root, preserved, current);
     await atomicWrite(root, '.far/state.json', backupRaw);
-    return { status: 'restored', backup, preserved, sourceDigest: hash(backupRaw), preservedDigest: hash(current) };
+    return { status: 'restored', backup: safeBackup, preserved, sourceDigest: hash(backupRaw), preservedDigest: hash(current) };
   });
 }

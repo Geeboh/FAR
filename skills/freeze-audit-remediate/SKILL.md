@@ -93,6 +93,26 @@ Use `far_gate(action="check")` and then `far_gate(action="finish")`. If any requ
 
 Generate `far(action="report")` at milestones and completion. The ledger is the single source of truth; generated reports do not replace hand-written project docs. Report measured counts, not invented completion percentages. Complete the native goal only AFTER successful FAR finish and summarize its qualified outcome. When blocked, settle/reclassify all outstanding worker reservations, continue independent useful work, record `far(action="blocked", reason=...)`, generate the report, pause the native goal via its actual interface and stop. Never run an infinite self-resubmission loop or ignore a user pause.
 
+## Optional structural analysis
+
+Inspect the actual doctor output and tool schema before using Tree-sitter, ast-grep or CodeGraph. Do not install executables, download grammars or enable providers automatically.
+
+For nontrivial structural questions, use a working Tree-sitter-based read-only parser or search provider with the correct grammar. Record `ERROR` or `MISSING` nodes and partial coverage when exposed. Distinguish valid empty results from unsupported grammar, query errors, denied permission and unavailable executables. Never use rewrite or update modes in audit, plan or verify.
+
+For callers, dependencies and impact, query CodeGraph status and explore operations against the actual repository/worktree root. Check returned locations against current files. Index age, file count and graph edges do not prove freshness or completeness. Treat root-mismatched, stale or ambiguous results as navigation hints only.
+
+Only the coordinator may request a targeted index sync under existing permissions. Workers do not rebuild a shared index. If sync is unavailable or prohibited, use current-source reading, LSP and text search. Read every cited source before recording coverage or findings. Structural matches and graph edges are not tests, unused-code proof or permission to narrow evidence.
+
+Check runtime-added tools beyond frontmatter. Workers may use an authorized read-only provider directly. Otherwise the coordinator supplies a bounded query through the existing task instructions. Do not widen worker tools. Missing, denied, stale, removed or failing providers fall back once to read, grep, glob and LSP, with the limitation recorded. Do not poll or retry discovery.
+
+## Optional Ponytail skills
+
+Use discovered Ponytail skills only for the assigned work. Read the exact selected `skill://` URI before applying it. Discovery does not load a body, toggle a mode or override an explicit user disable.
+
+Use `ponytail` for scoped coding, dependency, refactoring and remediation work. Use `ponytail-audit` for bounded audit or plan assignments; it is report-only. Use `ponytail-review` for independent patch or release review; its Ship verdict is not `far_gate.finish`. Use `ponytail-debt` only when the assignment inventories deliberate shortcut comments, preserving existing finding deduplication. Use `ponytail-help` only for a user or assignment request about Ponytail. Use `ponytail-gain` only for its published external benchmark; never substitute it for FAR measurements.
+
+One-shot skill output completes its bounded assignment, not the parent FAR run. Preserve FAR approvals, budgets, evidence, mode restrictions and worker scopes. If a worker cannot load a selected skill, report the limitation and continue with the built-in FAR process. Do not probe all six skills, install missing skills or start another audit workflow.
+
 ## Worker result format
 
 Return a concise structured result (JSON or equivalent):
@@ -106,9 +126,10 @@ Return a concise structured result (JSON or equivalent):
   "changedFiles": [],
   "tests": [{"command": "actual command, when executed", "outcome": "observed outcome; not an imported FAR PASS"}],
   "patchOrTranscript": "actual native artifact reference, when supplied",
+  "analysis": [{"tool": "actual optional provider", "operation": "bounded read-only operation", "paths": ["src/example.js"], "sourceSnapshot": "observed digest or unknown", "indexStatus": "fresh|stale|unknown", "evidence": "returned locations and limits", "limitations": []}],
+  "skillsUsed": [{"name": "ponytail-review", "uri": "skill://ponytail-review", "evidence": "actual read reference"}],
   "unverified": [],
   "blockers": []
-}
 ```
 Never invent IDs, model switches, commands, artifacts or measurements. The parent records authoritative local checks and separate-review attestations after inspecting the result.
 
