@@ -1,6 +1,6 @@
 # Validation record — 2.2.0
 
-Validation date: **25 November 2026**. Environment: Linux x86_64, Node.js **24.23.0**, Git **2.43.0**.
+Validation date: **7 December 2026**. Environment: Linux x86_64, Node.js **24.23.0**, Git **2.43.0**.
 
 ## Results
 

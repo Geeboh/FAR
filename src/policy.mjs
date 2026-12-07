@@ -145,13 +145,10 @@ export function updateBudgetLimits(budget, policy) {
     requireThat(limit === null || key === 'costMicro' || resourceTotal(next, key) <= limit, `Configured budget is below settled or reserved ${key}`, 'BUDGET_EXHAUSTED');
   }
   if (next.limits.costMicro !== null) {
-    let costTotal = resourceTotal(next, 'costMicro');
     for (const item of next.reservations) {
-      const actual = item.actual?.costMicro;
-      requireThat(item.usage.costMicro !== null || actual != null, 'Configured cost budget needs known reservation estimates', 'BUDGET_EXHAUSTED');
-      if (item.state === 'RECONCILING' && actual != null) costTotal += actual - (item.usage.costMicro ?? 0);
+      requireThat(item.usage.costMicro !== null || item.actual?.costMicro != null, 'Configured cost budget needs known reservation estimates', 'BUDGET_EXHAUSTED');
     }
-    requireThat(costTotal <= next.limits.costMicro, 'Configured budget is below settled or reserved costMicro', 'BUDGET_EXHAUSTED');
+    requireThat(resourceTotal(next, 'costMicro') <= next.limits.costMicro, 'Configured budget is below settled or reserved costMicro', 'BUDGET_EXHAUSTED');
   }
   next.concurrent.limit = p.budgets.escalation.maxConcurrentWorkers;
   requireThat(next.concurrent.used <= next.concurrent.limit, 'Configured escalation concurrency is below active usage', 'BUDGET_EXHAUSTED');
@@ -162,7 +159,15 @@ export function updateBudgetLimits(budget, policy) {
 }
 
 
-function resourceTotal(budget, key) { return (budget.settled[key] ?? 0) + (budget.reserved[key] ?? 0); }
+function resourceTotal(budget, key) {
+  let total = (budget.settled[key] ?? 0) + (budget.reserved[key] ?? 0);
+  if (key === 'costMicro') {
+    for (const item of budget.reservations) {
+      if (item.state === 'RECONCILING' && item.actual?.costMicro != null) total += item.actual.costMicro - (item.usage.costMicro ?? 0);
+    }
+  }
+  return total;
+}
 function resourceLimit(budget, key) { return budget.limits[key]; }
 
 export function reserve(budget, request, reservationKey) {
@@ -176,6 +181,9 @@ export function reserve(budget, request, reservationKey) {
     const limit = resourceLimit(budget, key);
     if (limit === null) continue;
     requireThat(usageBound[key] !== null, `reservation.${key} is required for a finite budget`, 'BUDGET_EXHAUSTED');
+    if (key === 'costMicro') {
+      requireThat(budget.reservations.every(item => item.state !== 'RECONCILING' || item.actual?.costMicro != null), 'Budget needs known reconciliation cost', 'BUDGET_EXHAUSTED');
+    }
     requireThat(resourceTotal(budget, key) + usageBound[key] <= limit, `Budget exhausted for ${key}`, 'BUDGET_EXHAUSTED');
   }
   const concurrencyKey = request.kind === 'native-task' ? 'nativeConcurrent' : 'concurrent';
