@@ -5,7 +5,7 @@
 | U-ENV-001 | Whether the extension loads and executes in the target OMP, Bun, and provider environment. | Live workflow claims remain source-derived. | Run an authorized isolated OMP session and record host and command evidence. |
 | U-ENV-002 | Whether launcher behavior is identical on every supported operating system. | Platform-specific setup remains bounded. | Execute in each target environment or narrow the support statement. |
 | U-REL-001 | Whether current release artifacts are reproducible from this worktree. | Release readiness is not established. | Run artifact and release checks with inputs and hashes recorded. |
-| U-COV-001 | Whether every symbol in the 53 eligible files has been enumerated. | Reference coverage is not exhaustive. | Use a language-appropriate parser or complete manual inventory. |
+| U-COV-001 | Whether every symbol in the 53 non-document files from the final destination-scoped inventory has been enumerated. | Reference coverage is not exhaustive. | Use a language-appropriate parser or complete manual inventory. |
 | U-SCOPE-001 | Whether `since`, `includeWorkingTree`, dependency mode, and profile options enforce their documented semantics. | Static review found several options stored or displayed without distinct snapshot or gate behavior. | Trace each option to an executable effect and add focused tests or qualify the documentation. |
 | U-BUDGET-001 | Whether settled usage is rejected when it exceeds reserved policy limits. | Static review found settlement paths add caller-supplied usage without a matching limit check. | Trace native and task settlement, then add a bounded overuse test or qualify the policy documentation. |
 
