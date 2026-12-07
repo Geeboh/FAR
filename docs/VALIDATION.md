@@ -1,6 +1,6 @@
-# Validation record — 2.2.0
+# Validation record — 2.2.1
 
-Validation date: **7 December 2026**. Environment: Linux x86_64, Node.js **24.23.0**, Git **2.43.0**.
+Validation date: **8 December 2026**. Environment: Linux x86_64, Node.js **24.23.0**, Git **2.43.0**.
 
 ## Results
 
@@ -16,9 +16,12 @@ Validation date: **7 December 2026**. Environment: Linux x86_64, Node.js **24.23
 | Live OMP extension/provider smoke | **NOT RUN** | Local tests and mock host checks do not prove a live host or provider session |
 | Bun and non-Linux behavior | **NOT RUN** | Bun and non-Linux qualification remain outside this run |
 
+
+The checked-in `docs/validation/local-tests.tap` is historical package validation and is not current 2.2.1 evidence. The current behavioral result is the 148-test `npm test` run above.
+
 ## Important checks exercised
 
-The suite covers legacy evidence without runtime identity, current-log tampering and deletion, schema-v1 running-task migration, budget cost and concurrency limits, concurrent ledger writes, optional capability discovery, Ponytail routing, installer safety, and the complete existing FAR behavior set.
+The suite covers legacy evidence without runtime identity, current-log tampering and deletion, schema-v1 running-task migration, budget reservation cost and concurrency limits, concurrent ledger writes, optional capability discovery, Ponytail routing, installer safety, and the complete existing FAR behavior set. Over-limit settlement remains unresolved and is not a release qualification.
 
 The benchmark stores raw samples and derived metrics in `local://far-ledger-benchmark-results.json`. The retention decisions are in `local://far-ledger-optimization-decision.md`. These artifacts are measurement records, not product ledger evidence.
 
@@ -34,7 +37,7 @@ The release builder additionally uses Python 3's standard library:
 
 ```bash
 python3 scripts/build-release.py /tmp/far-release-output
-node scripts/validate-release.mjs /tmp/far-release-output/omp-freeze-audit-remediate-2.2.0-install.mjs
+node scripts/validate-release.mjs /tmp/far-release-output/omp-freeze-audit-remediate-2.2.1-install.mjs
 ```
 
 These are package-maintainer automated checks, not a mandatory end-user testing gate. Live host prerequisites remain documented in [Compatibility](COMPATIBILITY.md).

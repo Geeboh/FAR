@@ -1,20 +1,28 @@
 {
-  "date": "2026-11-17",
+  "date": "2026-12-08",
   "package": "omp-freeze-audit-remediate",
-  "version": "1.0.0",
-  "node": "22.16.0",
-  "git": "2.47.3",
+  "version": "2.2.1",
+  "node": "24.23.0",
+  "git": "2.43.0",
   "platform": "linux-x64",
   "localSuite": {
-    "tests": 96,
-    "pass": 96,
+    "tests": 148,
+    "pass": 148,
     "fail": 0,
     "skipped": 0
   },
   "installerChecks": {
-    "tests": 12,
-    "pass": 12,
+    "tests": 15,
+    "pass": 15,
     "fail": 0
+  },
+
+  "historicalArtifacts": {
+    "localTestsTap": {
+      "path": "docs/validation/local-tests.tap",
+      "scope": "historical package validation",
+      "current": false
+    }
   },
   "advertisedCapabilities": {
     "tools": 8,

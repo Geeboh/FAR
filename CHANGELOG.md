@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.1 — 2026-12-07
+
+Documentation release.
+
+- Added task-oriented setup, architecture, operations, security, testing, and reference guides.
+- Added evidence, coverage, and unknowns pages with explicit verification limits.
+
 ## 2.2.0 — 2026-11-25
 
 Ledger and capability release.

@@ -1,6 +1,6 @@
 # Review of prompt v4.0 and implementation decisions
 
-This package implements a reviewed **workflow policy v5**. The plugin's software version is independently **2.2.0**.
+This package implements a reviewed **workflow policy v5**. The plugin's software version is independently **2.2.1**.
 
 ## What was retained
 
