@@ -146,4 +146,4 @@ npm test
 npm run check
 ```
 
-The tests use temporary repositories and fixtures, not a paid provider. Release `2.2.0` uses state schema 2, policy schema 2 and Node.js 22+. Live OMP route enforcement, provider calls, Bun and non-Linux behavior remain unclaimed unless separately qualified.
+The tests use temporary repositories and fixtures, not a paid provider. Release `2.2.0` uses state schema 2, policy schema 2 and Node.js 22+. It includes disabled-by-default local advisory learning and measured M8 decisions. Live OMP route enforcement, provider calls, Bun and non-Linux behavior remain unclaimed unless separately qualified.

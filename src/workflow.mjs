@@ -21,6 +21,7 @@ CONTROL
   /far status | doctor | report | pause | resume | cancel | help
   /far models          Show routing, escalation policy and budgets.
   /far migrate         Inspect schema migration; use explicit apply/restore actions.
+  /far learning        Inspect bounded local advisory learning and export status.
 
 DISCOVERY
   Skill: skill://freeze-audit-remediate
