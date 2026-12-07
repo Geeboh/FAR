@@ -77,7 +77,8 @@ export function envelope(input) {
 export function envelopeWithin(candidate, approved) {
   return candidate.provider === approved.provider && candidate.model === approved.model && candidate.effort === approved.effort &&
     candidate.maxCalls <= approved.maxCalls && candidate.maxInputTokens <= approved.maxInputTokens &&
-    candidate.maxOutputTokens <= approved.maxOutputTokens && candidate.maxWorkers <= approved.maxWorkers;
+    candidate.maxOutputTokens <= approved.maxOutputTokens && candidate.maxWorkers <= approved.maxWorkers &&
+    (approved.maxCostMicro === null || candidate.maxCostMicro !== null && candidate.maxCostMicro <= approved.maxCostMicro);
 }
 
 export function proposal(input) {
@@ -145,8 +146,10 @@ export function updateBudgetLimits(budget, policy) {
   }
   if (next.limits.costMicro !== null) requireThat(next.reservations.every(item => item.usage.costMicro !== null), 'Configured cost budget needs known reservation estimates', 'BUDGET_EXHAUSTED');
   next.concurrent.limit = p.budgets.escalation.maxConcurrentWorkers;
+  requireThat(next.concurrent.used <= next.concurrent.limit, 'Configured escalation concurrency is below active usage', 'BUDGET_EXHAUSTED');
   next.nativeConcurrent ??= { limit: p.execution.maxWorkers, used: 0 };
   next.nativeConcurrent.limit = p.execution.maxWorkers;
+  requireThat(next.nativeConcurrent.used <= next.nativeConcurrent.limit, 'Configured native concurrency is below active usage', 'BUDGET_EXHAUSTED');
   return next;
 }
 

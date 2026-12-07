@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.0 — 2026-11-25
+
+Ledger and capability release.
+
+- Selective current-evidence hashing keeps full historical report validation.
+- Exact settlement replays and duplicate telemetry avoid durable no-op writes.
+- Doctor and workflow context discover optional Tree-sitter, CodeGraph and Ponytail capabilities without installing or enabling them.
+- Added benchmark coverage, migration compatibility guards and release packaging checks.
+
 ## 2.0.0-rc.2 — 2026-11-25
 
 Core overhaul release candidate.

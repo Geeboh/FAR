@@ -2,9 +2,9 @@
 
 ## Reviewed target and measured host boundary
 
-The overhaul candidate is `2.0.0-rc.2`. The implementation retains the ESM adapter, five modes, eight tools and atomic JSON state. Live capability claims remain separate from deterministic engine evidence.
+The 2.2.0 release retains the ESM adapter, five modes, eight tools and atomic JSON state. Live capability claims remain separate from deterministic engine evidence.
 
-Local validation used Node.js **24.22.3**, Bun **1.4.5**, Git **2.43.0**, OMP **19.1.1** and Linux x86_64. The installer now provisions Bun 1.4.5+ when absent. Bun ran all 117 tests successfully after the runtime-command normalization. The OMP executable and CLI help are available; extension load and provider smoke are qualified separately, while trusted approval origin, exact route enforcement and non-Linux behavior remain unqualified.
+Local validation uses Node.js **24.23.0**, Git **2.43.0** and Linux x86_64. Bun **1.4.5+** is required by the installer and is not downloaded. The OMP executable and CLI help are available; extension load and provider smoke are qualified separately. Trusted approval origin, exact route enforcement and non-Linux behavior remain unqualified.
 
 ## Discovery contract
 

@@ -10,6 +10,7 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 function strings(values) { return values.filter(value => typeof value === 'string' && value.length > 0); }
 function safeSource(tool) { return typeof tool.sourceInfo?.source === 'string' ? tool.sourceInfo.source : typeof tool.source === 'string' ? tool.source : null; }
 function candidate(tool, activeNames, activeRegistry) {
+  if (!tool || typeof tool !== 'object') return null;
   const name = typeof tool.name === 'string' && tool.name ? tool.name : null;
   if (!name) return null;
   return { name, active: activeRegistry === 'observed' ? activeNames.has(name) : null, source: safeSource(tool), mcpServerName: typeof tool.mcpServerName === 'string' ? tool.mcpServerName : null, mcpToolName: typeof tool.mcpToolName === 'string' ? tool.mcpToolName : null, readOnlyHint: typeof tool.mcpReadOnlyHint === 'boolean' ? tool.mcpReadOnlyHint : null };

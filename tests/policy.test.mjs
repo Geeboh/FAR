@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_POLICY, approve, decideEscalation, emptyBudget, envelope, normalizePolicy, proposal, reserve, settleReservation, consumeGrant } from '../src/policy.mjs';
+import { DEFAULT_POLICY, approve, decideEscalation, emptyBudget, envelope, envelopeWithin, normalizePolicy, proposal, reserve, settleReservation, consumeGrant, updateBudgetLimits } from '../src/policy.mjs';
 
 const baseline = envelope({ provider: 'fixture', model: 'base', effort: 'standard', maxCalls: 2, maxInputTokens: 100, maxOutputTokens: 50, maxWorkers: 1 });
 const requested = envelope({ provider: 'fixture', model: 'deep', effort: 'high', maxCalls: 1, maxInputTokens: 20, maxOutputTokens: 10, maxWorkers: 1 });
@@ -84,4 +84,14 @@ test('reconciliation retains its hold until final settlement', () => {
   assert.equal(settled.budget.concurrent.used, 0);
   assert.equal(settleReservation(settled.budget, 'reconcile', {}, 'SETTLED').replayed, true);
   assert.throws(() => settleReservation(settled.budget, 'reconcile', { calls: 2 }, 'SETTLED'), /different usage|IDEMPOTENCY/);
+});
+
+test('envelope cost caps and active concurrency remain bounded', () => {
+  const approved = envelope({ provider: 'fixture', model: 'base', effort: 'standard', maxCalls: 2, maxInputTokens: 100, maxOutputTokens: 50, maxWorkers: 2, maxCostMicro: 10 });
+  assert.equal(envelopeWithin({ ...approved, maxCostMicro: 11 }, approved), false);
+  assert.equal(envelopeWithin({ ...approved, maxCostMicro: null }, approved), false);
+  const budget = emptyBudget(normalizePolicy({ budgets: { escalation: { maxConcurrentWorkers: 2 } } }));
+  budget.concurrent.used = 2;
+  budget.nativeConcurrent.used = 2;
+  assert.throws(() => updateBudgetLimits(budget, normalizePolicy({ budgets: { escalation: { maxConcurrentWorkers: 1 }, run: { maxModelCalls: null, maxInputTokens: null, maxOutputTokens: null, maxCostMicro: null }, }, execution: { maxWorkers: 1 } })), /concurrency|active usage/i);
 });

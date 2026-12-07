@@ -107,6 +107,7 @@ export async function migrateState(value, root) {
     outcome: value.status === 'complete' ? 'COMPLETE' : null,
     pauseReason: null,
     options: { ...value.options, profile: policy.profile, policy },
+    tasks: value.tasks.map(task => task.status === 'running' && task.fencingGeneration === undefined ? { ...task, fencingGeneration: 0 } : task),
     escalationRequests: [],
     approvalGrants: [],
     budget: emptyBudget(policy),
@@ -140,7 +141,7 @@ function validateState(s, root) {
     requireThat(TASK_STATUSES.has(task.status), 'Invalid task status', 'STATE_INVALID');
     requireArray(task.dependsOn, 'task dependencies'); requireArray(task.readPaths, 'task read paths'); requireArray(task.writePaths, 'task write paths'); requireArray(task.history, 'task history');
     for (const dependency of task.dependsOn) requireThat(taskIds.has(dependency), 'Unknown task dependency', 'STATE_INVALID');
-    if (task.status === 'running') { requireText(task.lease, 'running task lease'); requireInteger(task.fencingGeneration, 'task fencing generation'); }
+    if (task.status === 'running') { requireText(task.lease, 'running task lease'); if (s.schemaVersion === 2) requireInteger(task.fencingGeneration, 'task fencing generation'); }
   }
   for (const finding of s.findings) {
     requireThat(FINDING_STATUSES.has(finding.status), 'Invalid finding status', 'STATE_INVALID');

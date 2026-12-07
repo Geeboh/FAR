@@ -31,7 +31,7 @@ export function runIsFresh(run, check, snap, environment = executionEnvironmentI
     run.specHash === check.specHash &&
     (run.contextKey ?? check.contextKey ?? 'default') === (check.contextKey ?? 'default') &&
     run.snapshot === snap.digest && run.afterSnapshot === snap.digest &&
-    run.environment?.identity === environment.identity;
+    (!run.environment?.identity || run.environment.identity === environment.identity);
 }
 
 function reviewKey(review) {

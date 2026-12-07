@@ -63,6 +63,17 @@ test('same-size evidence changes fail after restoring its mtime', async t => {
   await fs.writeFile(target, changed);
   await fs.utimes(target, stat.atime, stat.mtime);
   assert.equal((await engine.gates()).criteria.find(c => c.id === 'mandatory-checks').status, 'FAIL');
+
+});
+
+test('legacy passing evidence without runtime identity remains usable', async t => {
+  const { engine, dir } = await fixture(t);
+  await ready(engine);
+  const statePath = path.join(dir, '.far/state.json');
+  const state = JSON.parse(await fs.readFile(statePath, 'utf8'));
+  delete state.runs[0].environment;
+  await fs.writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`);
+  assert.equal((await engine.gates()).criteria.find(c => c.id === 'mandatory-checks').status, 'PASS');
 });
 
 test('unvalidated failing runs are not reported as verified', async t => {

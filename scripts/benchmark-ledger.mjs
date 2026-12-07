@@ -170,10 +170,17 @@ async function measureSample(sourceRoot, records, concurrency, modules) {
       ['verifiedFinding', () => fixture.engine.updateFinding({ id: fixture.linkedFindingId, status: 'verified', implementer: 'benchmark-coordinator', reason: 'Measured current evidence.', evidenceIds: [fixture.linkedEvidenceId] })],
       ['report', () => fixture.engine.report()],
     ]) operations[label] = await timed(label, fn);
-    if (concurrency > 1) operations.concurrentUnique = await runConcurrent(sourceRoot, fixture.root, concurrency);
+    if (concurrency > 1) {
+      const beforeConcurrent = await modules.readState(fixture.root);
+      operations.concurrentUnique = await runConcurrent(sourceRoot, fixture.root, concurrency);
+      const afterConcurrent = await modules.readState(fixture.root);
+      const concurrentFindings = afterConcurrent.findings.filter(finding => finding.title.startsWith('Concurrent finding ')).length - beforeConcurrent.findings.filter(finding => finding.title.startsWith('Concurrent finding ')).length;
+      if (concurrentFindings !== concurrency) operations.concurrentUnique.error = `expected ${concurrency} concurrent findings, observed ${concurrentFindings}`;
+    }
     const after = await modules.readState(fixture.root);
     const report = await fs.readFile(path.join(fixture.root, '.far/reports/VERIFICATION.md'), 'utf8');
     const errors = [];
+    if (operations.concurrentUnique?.error) errors.push(`concurrent benchmark: ${operations.concurrentUnique.error}`);
     if (operations.settleReplay.value?.status !== 'done') errors.push('settlement replay returned wrong task');
     if (operations.recordModelUsageDuplicate.value?.recorded !== 0) errors.push('duplicate telemetry recorded new observation');
     if (after.findings.length < fixture.state.findings.length + 1) errors.push('unique finding was lost');
@@ -189,10 +196,16 @@ async function measureSample(sourceRoot, records, concurrency, modules) {
   } finally { await fs.rm(fixture.root, { recursive: true, force: true }); }
 }
 function runConcurrent(sourceRoot, fixtureRoot, concurrency) {
-  return new Promise((resolve, reject) => {
-    const children = [], results = [], started = Date.now(); let ready = 0, finished = 0, settled = false;
-    const stop = error => { if (settled) return; settled = true; for (const child of children) child.kill('SIGTERM'); error ? reject(error) : resolve({ durationMs: Date.now() - started, workers: results }); };
-    const timer = setTimeout(() => stop(new Error('benchmark worker timeout')), MAX_CHILD_MS);
+  return new Promise(resolve => {
+    const children = [], results = [], started = Date.now(); let ready = 0, finished = 0, settled = false, timer;
+    const stop = error => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      for (const child of children) child.kill('SIGTERM');
+      resolve({ durationMs: Date.now() - started, workers: results, error: error?.message ?? null });
+    };
+    timer = setTimeout(() => stop(new Error('benchmark worker timeout')), MAX_CHILD_MS);
     for (let i = 0; i < concurrency; i += 1) {
       const child = spawn(process.execPath, [scriptPath, '--worker', '--source-root', sourceRoot, '--fixture-root', fixtureRoot, '--worker-index', String(i)], { stdio: ['pipe', 'pipe', 'pipe'] });
       children.push(child);
@@ -202,11 +215,17 @@ function runConcurrent(sourceRoot, fixtureRoot, concurrency) {
         for (;;) {
           const index = buffer.indexOf('\n'); if (index < 0) break;
           const line = buffer.slice(0, index).trim(); buffer = buffer.slice(index + 1);
-          if (line === 'READY') { ready += 1; if (ready === concurrency) { for (const item of children) item.stdin.write('GO\n'); } }
-          else if (line) { try { results.push(JSON.parse(line)); } catch (error) { stop(error); return; } finished += 1; if (finished === concurrency) { clearTimeout(timer); stop(); } }
+          if (line === 'READY') { ready += 1; if (ready === concurrency) for (const item of children) item.stdin.write('GO\n'); }
+          else if (line) {
+            try { results.push(JSON.parse(line)); }
+            catch (error) { stop(error); return; }
+            finished += 1;
+            if (finished === concurrency) stop();
+          }
         }
       });
       child.once('error', stop);
+      child.once('close', (code, signal) => { if (!settled && code !== 0 && finished < concurrency) stop(new Error(`benchmark worker exited ${code ?? signal}`)); });
       child.stderr.on('data', data => process.stderr.write(`[benchmark worker ${i}] ${data}`));
     }
   });
