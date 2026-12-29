@@ -5,6 +5,7 @@ import base64
 import datetime
 import gzip
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -47,6 +48,47 @@ def allowlisted_files() -> list[Path]:
         raise ValueError(f"Required release inputs missing: {', '.join(missing)}")
     return sorted(selected)
 
+def reuse_release(targets, entries, template, base, bun_version, source_commit, name, version, manifest_data, stamp):
+    """Inspect existing typed outputs instead of recompressing exact content."""
+    archive, installer, sums, receipt = targets
+    if not any(p.exists() or p.is_symlink() for p in targets):
+        return False
+    if not all(p.is_file() and not p.is_symlink() for p in targets):
+        raise ValueError("Partial/conflicting release preserved; choose a fresh output directory")
+    zip_expected = {f"{base}/{entry['path']}": entry for entry in entries}
+    with zipfile.ZipFile(archive) as z:
+        infos = z.infolist()
+        if len(infos) != len(zip_expected) or {x.filename for x in infos} != set(zip_expected):
+            raise ValueError("Retained release membership differs; preserved")
+        for info in infos:
+            expected = zip_expected[info.filename]
+            data = base64.b64decode(expected["data"])
+            expected_stamp = (stamp.year, stamp.month, stamp.day, stamp.hour, stamp.minute, stamp.second // 2 * 2)
+            if (info.file_size != len(data) or info.external_attr >> 16 != (0o100000 | expected["mode"])
+                    or info.date_time != expected_stamp or z.read(info) != data):
+                raise ValueError("Retained release member differs; preserved: " + info.filename)
+    pattern = template.replace("'__FAR_PACKAGE_NAME__'", json.dumps(base)).replace("'__FAR_BUN_VERSION__'", json.dumps(bun_version))
+    prefix, suffix = pattern.split("'__FAR_EMBEDDED_PAYLOAD__'")
+    packed = installer.read_text()
+    if not packed.startswith(prefix) or not packed.endswith(suffix) or not installer.stat().st_mode & 0o111:
+        raise ValueError("Retained installer template differs; preserved")
+    value = packed[len(prefix):len(packed)-len(suffix)] if suffix else packed[len(prefix):]
+    payload = base64.b64decode(json.loads(value), validate=True)
+    expected_payload = json.dumps(entries, separators=(",", ":")).encode()
+    with gzip.GzipFile(fileobj=io.BytesIO(payload)) as stream:
+        if stream.read(len(expected_payload) + 1) != expected_payload:
+            raise ValueError("Retained installer payload differs; preserved")
+    hashes = {p.name: digest(p.read_bytes()) for p in (archive, installer)}
+    expected_sums = "".join(f"{hashes[p.name]}  {p.name}\n" for p in (archive, installer))
+    expected_receipt = {"schemaVersion": 1, "product": name, "version": version, "sourceCommit": source_commit,
+        "artifacts": [{"file": p.name, "sha256": hashes[p.name]} for p in (archive, installer)],
+        "manifestSha256": digest(manifest_data), "publication": "NOT_PUBLISHED"}
+    if sums.read_text() != expected_sums or json.loads(receipt.read_text()) != expected_receipt:
+        raise ValueError("Retained release receipt/checksum identity differs; preserved")
+    print("STD-REUSE-01: verified retained release; no recompression or output writes", file=sys.stderr)
+    return True
+
+
 def build(output: Path) -> dict:
     pkg = metadata()
     name, version = pkg["name"], pkg["version"]
@@ -63,9 +105,6 @@ def build(output: Path) -> dict:
     installer = output / f"{base}-install.mjs"
     sums = output / f"{base}-SHA256SUMS.txt"
     receipt = output / f"{base}-release-receipt.json"
-    for target in [archive, installer, sums, receipt]:
-        if target.exists():
-            raise ValueError(f"Refusing to overwrite existing artifact: {target}")
     source = allowlisted_files()
     source_commit = run_git("rev-parse", "HEAD")
     commit_epoch = int(run_git("show", "-s", "--format=%ct", "HEAD"))
@@ -80,21 +119,27 @@ def build(output: Path) -> dict:
     manifest_data = "".join(manifest_lines).encode()
     entries.append({"path": "MANIFEST.sha256", "data": base64.b64encode(manifest_data).decode(), "sha256": digest(manifest_data), "mode": 0o644})
     entries.sort(key=lambda item: item["path"])
-    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    template = (ROOT / "scripts/installer-template.mjs").read_text()
+    if template.count("'__FAR_EMBEDDED_PAYLOAD__'") != 1 or template.count("'__FAR_PACKAGE_NAME__'") != 1 or template.count("'__FAR_BUN_VERSION__'") != 1:
+        raise ValueError("Installer payload or package sentinel mismatch")
+    if reuse_release((archive, installer, sums, receipt), entries, template, base, bun_version,
+                     source_commit, name, version, manifest_data, stamp):
+        return {"product": name, "version": version, "sourceCommit": source_commit, "files": len(entries), "zip": str(archive), "installer": str(installer), "checksums": str(sums), "receipt": str(receipt)}
+    with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for entry in entries:
             info = zipfile.ZipInfo(f"{base}/{entry['path']}", date_time=(stamp.year, stamp.month, stamp.day, stamp.hour, stamp.minute, stamp.second))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = (0o100000 | entry["mode"]) << 16
             z.writestr(info, base64.b64decode(entry["data"]))
     payload = base64.b64encode(gzip.compress(json.dumps(entries, separators=(",", ":")).encode(), mtime=0)).decode()
-    template = (ROOT / "scripts/installer-template.mjs").read_text()
-    if template.count("'__FAR_EMBEDDED_PAYLOAD__'") != 1 or template.count("'__FAR_PACKAGE_NAME__'") != 1 or template.count("'__FAR_BUN_VERSION__'") != 1:
-        raise ValueError("Installer payload or package sentinel mismatch")
-    installer.write_text(template.replace("'__FAR_EMBEDDED_PAYLOAD__'", json.dumps(payload)).replace("'__FAR_PACKAGE_NAME__'", json.dumps(base)).replace("'__FAR_BUN_VERSION__'", json.dumps(bun_version)))
+    with installer.open("x") as handle:
+        handle.write(template.replace("'__FAR_EMBEDDED_PAYLOAD__'", json.dumps(payload)).replace("'__FAR_PACKAGE_NAME__'", json.dumps(base)).replace("'__FAR_BUN_VERSION__'", json.dumps(bun_version)))
     installer.chmod(0o755)
-    sums.write_text("".join(f"{digest(path.read_bytes())}  {path.name}\n" for path in [archive, installer]))
+    with sums.open("x") as handle:
+        handle.write("".join(f"{digest(path.read_bytes())}  {path.name}\n" for path in [archive, installer]))
     receipt_data = {"schemaVersion": 1, "product": name, "version": version, "sourceCommit": source_commit, "artifacts": [{"file": p.name, "sha256": digest(p.read_bytes())} for p in [archive, installer]], "manifestSha256": digest(manifest_data), "publication": "NOT_PUBLISHED"}
-    receipt.write_text(json.dumps(receipt_data, indent=2) + "\n")
+    with receipt.open("x") as handle:
+        handle.write(json.dumps(receipt_data, indent=2) + "\n")
     return {"product": name, "version": version, "sourceCommit": source_commit, "files": len(entries), "zip": str(archive), "installer": str(installer), "checksums": str(sums), "receipt": str(receipt)}
 
 if __name__ == "__main__":
@@ -105,3 +150,4 @@ if __name__ == "__main__":
     except Exception as exc:
         print(f"Build failed: {exc}", file=sys.stderr)
         raise SystemExit(1)
+
